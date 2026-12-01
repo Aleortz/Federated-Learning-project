@@ -52,6 +52,7 @@ class FLConfig:
     bandit_c: float = 0.05             # D-UCB: peso de la exploracion
     bandit_gamma: float = 0.95         # D-UCB: olvido del pasado (memoria ~ 1/(1-gamma) rondas; 1 = UCB1)
     reward_beta: float = 0.1           # peso de la equidad f_t en la recompensa (0 = sin equidad)
+    reward_tref: float = 0.0           # normalizador T_ref (s); 0 = automatico: 4 x mediana de las rondas recientes
     # ---- malla (semidescentralizado) ----
     listen_port: int = 8080            # puerto del servidor de cada peer (8081 en la PC del orquestador)
     advertise: str = ""                # IP de LAN que el peer anuncia; vacio = la detectada
@@ -96,6 +97,8 @@ class FLConfig:
             err.append("bandit_c debe ser >= 0")
         if not 0 < self.bandit_gamma <= 1:
             err.append("bandit_gamma debe estar en (0, 1]")
+        if self.reward_tref < 0:
+            err.append("reward_tref debe ser >= 0 (0 = automatico)")
         if self.reward_beta < 0:
             err.append("reward_beta debe ser >= 0")
         if not 1 <= self.listen_port <= 65535:

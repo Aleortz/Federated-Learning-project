@@ -1,0 +1,62 @@
+"""
+Peer del FL SEMIDESCENTRALIZADO (cada PC). Entrena con sus datos y, cuando la politica lo
+elige, es el agregador de la ronda.
+
+    python -m worker_node.run_peer --id ERICK --master 192.168.1.50
+    # en la PC que tambien corre el orquestador: otro puerto y su IP de LAN
+    python -m worker_node.run_peer --id BRYAN --master 192.168.1.50 --listen 8081 --advertise 192.168.1.50
+
+(desde phase2_hardware_semifl/). Necesita data/adult.csv, keys/<ID>.key y en authorized.txt
+las publicas de TODOS (MASTER y los demas peers). Debe tener abierto en el firewall el puerto
+--listen, porque los demas peers se conectan a el cuando le toca agregar.
+"""
+import argparse
+import os
+import sys
+
+from common import config, data, reporting
+from worker_node.peer import Peer, fallo_una_vez
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--id", required=True, help="ID del peer (el de su clave en keys/)")
+    ap.add_argument("--master", default=config.MASTER_HOST, help="IP del orquestador (o SFL_MASTER_HOST)")
+    ap.add_argument("--port", type=int, default=config.PORT, help="puerto del orquestador")
+    ap.add_argument("--listen", type=int, default=config.PORT, help="puerto en el que ESTE peer escucha")
+    ap.add_argument("--advertise", default="", help="IP de LAN que se anuncia (vacio = la detectada)")
+    ap.add_argument("--keydir", default=config.KEYDIR)
+    ap.add_argument("--csv", default=data.ADULT_CSV)
+    ap.add_argument("--seed", type=int, default=42, help="debe coincidir con el del orquestador")
+    ap.add_argument("--val-frac", type=float, default=0.10)
+    ap.add_argument("--test-frac", type=float, default=0.20)
+    ap.add_argument("--max-idle", type=float, default=None)
+    ap.add_argument("--log-level", default="INFO")
+    ap.add_argument("--log-dir", default="results/peer_logs")
+    ap.add_argument("--sim-bw", type=float, default=None, help="SOLO PRUEBAS: ancho de banda simulado (Mbps)")
+    ap.add_argument("--sim-fallo-ronda", type=int, default=None,
+                    help="SOLO PRUEBAS: si agrega en esta ronda (o despues), se cae una vez")
+    args = ap.parse_args(argv)
+
+    reporting.configurar_logging(os.path.join(args.log_dir, f"{args.id}.log"), args.log_level, "peer")
+    try:
+        p = Peer(args.id, args.master, args.port, args.listen, args.advertise, args.keydir, csv=args.csv,
+                 val_frac=args.val_frac, test_frac=args.test_frac, seed=args.seed, sim_bw_mbps=args.sim_bw,
+                 sim_fallo_agregando=fallo_una_vez(args.sim_fallo_ronda) if args.sim_fallo_ronda else None)
+    except (OSError, ValueError, data.DatasetError) as e:
+        sys.exit(f"[CONFIG] {e}")
+    try:
+        p.start()
+    except OSError as e:
+        sys.exit(f"[X] no puedo escuchar en el puerto {args.listen}: {e} (¿otro proceso lo usa? usa --listen 8081)")
+    try:
+        ok = p.run(args.max_idle)
+    except KeyboardInterrupt:
+        ok = False
+    finally:
+        p.stop()
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

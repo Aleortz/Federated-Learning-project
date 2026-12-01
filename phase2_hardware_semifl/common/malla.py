@@ -106,17 +106,19 @@ class NodoMalla:
             raise ValueError("un nodo no se conecta consigo mismo")
         if peer_id not in self.autorizados:
             raise ConnectionError(f"no tengo la clave publica de '{peer_id}' (python -m common.keys --import ...)")
+        t0 = time.perf_counter()
         try:
             c = socket.create_connection((host, port), timeout=timeout)
         except OSError as e:
             raise ConnectionError(f"{peer_id} ({host}:{port}) no alcanzable: {e}")
+        t_tcp = time.perf_counter() - t0
         try:
             ses = P.handshake_iniciador(c, self.id, self.priv, peer_id, self.autorizados[peer_id],
                                         self.verbose, contador=self.contador)
         except (P.HandshakeError, OSError, ConnectionError, ValueError) as e:
             c.close()
             raise ConnectionError(f"handshake con {peer_id} fallido: {e}")
-        ses.ip = host
+        ses.ip, ses.t_tcp = host, t_tcp
         with self._lock:
             vieja = self._salientes.get(peer_id)
             self._salientes[peer_id] = ses
@@ -137,6 +139,13 @@ class NodoMalla:
         with self._lock:
             out = {p for p, s in self._salientes.items() if s.activa}
         return sorted(out | set(self.servidor.workers()))
+
+    def ip_de(self, peer_id):
+        """IP desde la que se conecto peer_id (sesion entrante o saliente), o None."""
+        try:
+            return getattr(self._sesion(peer_id), "ip", None)
+        except ConnectionError:
+            return None
 
     def _sesion(self, peer_id):
         with self._lock:
@@ -181,8 +190,8 @@ class NodoMalla:
     # ------------------------------------------------------------------ probe
     def probe(self, targets, timeout=5.0, mantener=False):
         """
-        targets: [{"id", "host", "port"}]. Para cada uno abre una sesion autenticada y mide
-        el tiempo de conexion TCP (~1 RTT) y del handshake completo.
+        targets: [{"id", "host", "port"}]. Para cada uno abre una sesion autenticada (nueva, para
+        medir) y mide el tiempo de conexion TCP (~1 RTT) y del handshake completo.
         Devuelve el cuerpo de un probe_result: {"ok": {id: rtt_s}, "fail": [ids], "handshake_s": {id: s}}.
         """
         ok, fail, hs = {}, [], {}
@@ -190,13 +199,10 @@ class NodoMalla:
             pid = t["id"]
             if pid == self.id:
                 continue
-            t0 = time.perf_counter()
             try:
-                c = socket.create_connection((t["host"], int(t["port"])), timeout=timeout)
-                rtt = time.perf_counter() - t0
-                c.close()
+                self.desconectar(pid)
                 ses = self.conectar(pid, t["host"], int(t["port"]), timeout)
-                ok[pid], hs[pid] = round(rtt, 6), round(ses.t_hs, 6)
+                ok[pid], hs[pid] = round(ses.t_tcp, 6), round(ses.t_hs, 6)
                 if not mantener:
                     self.desconectar(pid)
             except (OSError, ConnectionError, ValueError) as e:

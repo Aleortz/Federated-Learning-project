@@ -14,6 +14,7 @@ viajan mensajes JSON (dict con un campo "type"); ver codificar()/decodificar().
 """
 import json
 import os
+import re
 import socket
 import struct
 import threading
@@ -210,7 +211,7 @@ class HandshakeError(Exception):
     pass
 
 
-def handshake_iniciador(sock, my_id, priv, peer_id, peer_pub, verbose=False):
+def handshake_iniciador(sock, my_id, priv, peer_id, peer_pub, verbose=False, contador=None):
     """Cliente -> servidor. Devuelve una Sesion o lanza HandshakeError."""
     sock.settimeout(TIMEOUT_HS)
     t0 = time.perf_counter()
@@ -233,10 +234,10 @@ def handshake_iniciador(sock, my_id, priv, peer_id, peer_pub, verbose=False):
     k_i2r, k_r2i, sid = derivar(z, nonce, rnonce, T)
     sock.settimeout(None)
     return Sesion(sock, my_id, peer_id, k_tx=k_i2r, k_rx=k_r2i, sid=sid, rol="iniciador",
-                  z=z, dh_pub=y, t_hs=time.perf_counter() - t0, verbose=verbose)
+                  z=z, dh_pub=y, t_hs=time.perf_counter() - t0, verbose=verbose, contador=contador)
 
 
-def handshake_respondedor(sock, my_id, priv, autorizados, addr="?", verbose=False):
+def handshake_respondedor(sock, my_id, priv, autorizados, addr="?", verbose=False, contador=None):
     """Servidor <- cliente. Devuelve una Sesion o lanza HandshakeError."""
     sock.settimeout(TIMEOUT_HS)
     t0 = time.perf_counter()
@@ -270,7 +271,75 @@ def handshake_respondedor(sock, my_id, priv, autorizados, addr="?", verbose=Fals
     k_i2r, k_r2i, sid = derivar(z, rnonce, nonce, T)
     sock.settimeout(None)
     return Sesion(sock, my_id, rid, k_tx=k_r2i, k_rx=k_i2r, sid=sid, rol="respondedor",
-                  z=z, dh_pub=y, t_hs=time.perf_counter() - t0, verbose=verbose)
+                  z=z, dh_pub=y, t_hs=time.perf_counter() - t0, verbose=verbose, contador=contador)
+
+
+# =====================================================================
+#  Contador de bytes (aditivo: metricas de comunicacion del FL semidescentralizado)
+# =====================================================================
+_RE_TIPO = re.compile(rb'"type":"([^"]{1,40})"')
+_RE_OF = re.compile(rb'"of":"([^"]{1,40})"')
+BYTES_HANDSHAKE_INI = HELLO.size + 64           # lo que ENVIA el iniciador en el handshake
+BYTES_HANDSHAKE_RESP = HELLOREPLY.size + 1      # lo que ENVIA el respondedor
+OVERHEAD_TRAMA = 1 + HEADER.size + 16           # tipo + cabecera + TAG GCM
+
+
+def tipo_de(data):
+    """Tipo de un mensaje JSON en bytes sin decodificarlo entero. Un "chunk" cuenta como su tipo original."""
+    m = _RE_TIPO.search(data)
+    if not m:
+        return "otro"
+    t = m.group(1).decode(errors="replace")
+    if t == "chunk":
+        of = _RE_OF.search(data)
+        return of.group(1).decode(errors="replace") if of else t
+    return t
+
+
+class ContadorBytes:
+    """
+    Bytes y mensajes por (direccion, tipo, peer). Cuenta bytes EN LA RED (trama completa:
+    cabecera + ciphertext + TAG), mas el handshake y los ACK. Seguro entre hilos.
+    Se puede compartir entre varias sesiones para tener el total de un nodo.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._d = {}                                     # (dir, tipo, peer) -> [bytes, mensajes]
+
+    def sumar(self, direccion, tipo, peer, nbytes):
+        with self._lock:
+            v = self._d.setdefault((direccion, tipo, peer), [0, 0])
+            v[0] += nbytes
+            v[1] += 1
+
+    def total(self, direccion=None, tipo=None, peer=None):
+        """Suma de bytes filtrando por direccion ("tx"/"rx"), tipo y/o peer (None = todos)."""
+        with self._lock:
+            return sum(v[0] for (d, t, p), v in self._d.items()
+                       if (direccion is None or d == direccion) and (tipo is None or t == tipo)
+                       and (peer is None or p == peer))
+
+    def por_tipo(self, direccion=None):
+        """{tipo: {"bytes": B, "msgs": N}} (los chunks cuentan bajo el tipo original)."""
+        out = {}
+        with self._lock:
+            for (d, t, _), (b, n) in self._d.items():
+                if direccion is None or d == direccion:
+                    o = out.setdefault(t, {"bytes": 0, "msgs": 0})
+                    o["bytes"] += b
+                    o["msgs"] += n
+        return out
+
+    def filas(self):
+        """Lista de dicts (direccion, tipo, peer, bytes, msgs) para CSV."""
+        with self._lock:
+            return [{"direccion": d, "tipo": t, "peer": p, "bytes": b, "msgs": n}
+                    for (d, t, p), (b, n) in sorted(self._d.items())]
+
+    def reiniciar(self):
+        with self._lock:
+            self._d.clear()
 
 
 # =====================================================================
@@ -294,8 +363,13 @@ def _keepalive_rapido(sock):
 
 
 class Sesion:
-    def __init__(self, sock, my_id, peer_id, k_tx, k_rx, sid, rol, z, dh_pub, t_hs, verbose):
+    def __init__(self, sock, my_id, peer_id, k_tx, k_rx, sid, rol, z, dh_pub, t_hs, verbose, contador=None):
         self.sock = sock
+        self.contador = contador if contador is not None else ContadorBytes()
+        self.t_hs = t_hs
+        ini = rol == "iniciador"
+        self.contador.sumar("tx", "handshake", peer_id, BYTES_HANDSHAKE_INI if ini else BYTES_HANDSHAKE_RESP)
+        self.contador.sumar("rx", "handshake", peer_id, BYTES_HANDSHAKE_RESP if ini else BYTES_HANDSHAKE_INI)
         self.my_id = my_id
         self.peer_id = peer_id
         self.k_tx, self.k_rx, self.sid = k_tx, k_rx, sid
@@ -369,6 +443,7 @@ class Sesion:
                 print("Ciphertext:\n" + hx(ct))
             self.pend[seq] = time.perf_counter()
             self.sock.sendall(frame)
+            self.contador.sumar("tx", tipo_de(data) if modo == 1 else "prueba", self.peer_id, len(frame))
             # La cadena avanza SOLO con mensajes normales. Los de prueba (2, 3, 5, 6)
             # los rechaza el receptor sin avanzar su CK_rx; si el emisor avanzara
             # su CK_tx, la sesion quedaria desincronizada para siempre.
@@ -386,6 +461,7 @@ class Sesion:
         print(f"[TEST -> {self.peer_id}] REPLAY: retransmitiendo el ultimo paquete aceptado, identico.")
         with self.lock_tx:
             self.sock.sendall(self.ultimo_frame)
+            self.contador.sumar("tx", "prueba", self.peer_id, len(self.ultimo_frame))
 
     # ---------- recepcion ----------
     def leer_frame(self):
@@ -397,6 +473,7 @@ class Sesion:
         tipo = recv_exact(self.sock, 1)[0]
         if tipo == FRAME_ACK:
             seq, status = ACK.unpack(recv_exact(self.sock, ACK.size))
+            self.contador.sumar("rx", "ack", self.peer_id, 1 + ACK.size)
             t = self.pend.pop(seq, None)
             rtt = (time.perf_counter() - t) * 1000 if t else None
             return ("ack", seq, status, rtt)
@@ -429,6 +506,8 @@ class Sesion:
                 motivo = "Fallo de autenticacion GCM (ciphertext, cabecera o TAG alterados, o paquete forjado)"
         with self.lock_tx:
             self.sock.sendall(bytes([FRAME_ACK]) + ACK.pack(seq, 0 if motivo else 1))
+        self.contador.sumar("tx", "ack", self.peer_id, 1 + ACK.size)
+        self.contador.sumar("rx", "rechazado" if motivo else tipo_de(pt), self.peer_id, OVERHEAD_TRAMA + clen)
         if motivo:
             return ("data", False, seq, motivo)
         self.rx_last = seq

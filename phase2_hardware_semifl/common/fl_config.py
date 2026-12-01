@@ -14,6 +14,7 @@ import os
 from dataclasses import dataclass, field
 
 ESQUEMAS = ("iid", "noniid")
+POLITICAS = ("rr", "lottery", "bandit", "fixed")
 
 
 @dataclass
@@ -46,6 +47,14 @@ class FLConfig:
     retry_interval: float = 3.0        # espera entre reintentos de ronda
     reconnect_interval: float = 4.0    # reintento de conexion del worker
     round_delay: float = 0.0           # pausa entre rondas (solo para demos; 0 = sin pausa)
+    # ---- seleccion del agregador (semidescentralizado) ----
+    policy: str = "rr"                 # rr | lottery | bandit (agente D-UCB) | fixed (= CenFL)
+    bandit_c: float = 0.05             # D-UCB: peso de la exploracion
+    bandit_gamma: float = 0.95         # D-UCB: olvido del pasado (memoria ~ 1/(1-gamma) rondas; 1 = UCB1)
+    reward_beta: float = 0.1           # peso de la equidad f_t en la recompensa (0 = sin equidad)
+    # ---- malla (semidescentralizado) ----
+    listen_port: int = 8080            # puerto del servidor de cada peer (8081 en la PC del orquestador)
+    advertise: str = ""                # IP de LAN que el peer anuncia; vacio = la detectada
     # ---- salida ----
     results_dir: str = "results"
     log_level: str = "INFO"
@@ -81,6 +90,16 @@ class FLConfig:
             err.append("round_delay debe ser >= 0")
         if self.round_retries < 0:
             err.append("round_retries debe ser >= 0")
+        if self.policy not in POLITICAS:
+            err.append(f"policy debe ser una de {POLITICAS}")
+        if self.bandit_c < 0:
+            err.append("bandit_c debe ser >= 0")
+        if not 0 < self.bandit_gamma <= 1:
+            err.append("bandit_gamma debe estar en (0, 1]")
+        if self.reward_beta < 0:
+            err.append("reward_beta debe ser >= 0")
+        if not 1 <= self.listen_port <= 65535:
+            err.append("listen_port debe estar entre 1 y 65535")
         if err:
             raise ValueError("configuracion invalida: " + "; ".join(err))
         return self

@@ -34,12 +34,15 @@ from common import protocol as P
 
 class MasterServer:
     def __init__(self, my_id=config.MASTER_ID, keydir=config.KEYDIR, port=config.PORT,
-                 verbose=False, on_message=None, on_connect=None, on_disconnect=None):
+                 verbose=False, on_message=None, on_connect=None, on_disconnect=None, contador=None,
+                 bind_host="0.0.0.0"):
         """
         on_message(worker_id, msg)   se llama con cada mensaje autentico. Si es None,
                                      los mensajes se encolan y se leen con recv().
         on_connect(worker_id)        un worker completo el handshake.
         on_disconnect(worker_id)     se cerro la sesion de un worker.
+        contador                     protocol.ContadorBytes compartido por todas las sesiones
+                                     (bytes por tipo y peer); si es None se crea uno.
         Los callbacks corren en el hilo de ese worker: deben ser rapidos.
         """
         self.id = my_id
@@ -49,6 +52,8 @@ class MasterServer:
         self.on_message = on_message
         self.on_connect = on_connect
         self.on_disconnect = on_disconnect
+        self.contador = contador if contador is not None else P.ContadorBytes()
+        self.bind_host = bind_host
         self.inbox = queue.Queue()
         self._sesiones = {}                 # worker_id -> Sesion
         self._lock = threading.Lock()
@@ -60,7 +65,7 @@ class MasterServer:
     def start(self):
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        s.bind(("0.0.0.0", self.port))
+        s.bind((self.bind_host, self.port))
         s.listen(16)
         s.settimeout(1)
         self._sock = s
@@ -129,7 +134,8 @@ class MasterServer:
 
     def _atender(self, c, ip):
         try:
-            ses = P.handshake_respondedor(c, self.id, self.priv, self.autorizados, ip, self.verbose)
+            ses = P.handshake_respondedor(c, self.id, self.priv, self.autorizados, ip, self.verbose,
+                                          contador=self.contador)
         except P.HandshakeError as e:
             print(f"[X] Handshake desde {ip} fallido: {e}")
             c.close()

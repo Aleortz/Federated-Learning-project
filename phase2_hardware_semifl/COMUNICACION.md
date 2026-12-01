@@ -155,3 +155,69 @@ Validación (tabla + `results/particiones_iid_vs_noniid.png`), desde `phase2_har
     python -m scripts.demo_particiones --workers 4 --alpha 0.05
 
 Con workers reales: `python -m master_edge.distribuidor --scheme noniid --workers N` en el master y `python -m worker_node.receptor --id WORKER_1 --master IP` en cada worker.
+
+## Comunicación semidescentralizada (malla)
+
+En el CenFL la topología era una **estrella**: solo el master escuchaba y solo él conocía la clave de todos. En el semidescentralizado el agregador rota entre los peers, así que **cada nodo es servidor y cliente a la vez** y cada par de nodos abre su propia sesión segura. El protocolo **no cambia** (mismo handshake, misma trama, mismas garantías): todo lo nuevo es aditivo.
+
+| Archivo | Contenido |
+|---|---|
+| `common/malla.py` | `NodoMalla`: servidor + sesiones salientes, `send`/`recv`/`broadcast`, `probe`, `permitir`, contador de bytes del nodo |
+| `common/transporte.py` | `empaquetar`/`desempaquetar` (float32 + base64) y troceado genérico (`trocear`, `enviar`, `Ensamblador`) para mensajes de más de 60 KB |
+| `common/protocol.py` | (aditivo) `ContadorBytes`: bytes y mensajes por dirección, tipo y peer, contados en la red (trama completa, handshake y ACK) |
+| `common/keys.py` | (aditivo) `--export` y `--import` para cargar todas las claves de la malla de una vez |
+| `scripts/demo_malla.py` | Demo en un equipo: MASTER + 5 peers, agregador elegido por la política, tráfico cifrado real |
+
+### Uso
+
+```python
+from common.malla import NodoMalla
+from common import transporte
+
+nodo = NodoMalla("ERICK", port=8080)              # en la PC del orquestador: port=8081
+nodo.start()
+nodo.conectar("DAVID", "192.168.1.23", 8080)      # sesión saliente (handshake con la pública GRABADA de DAVID)
+nodo.send("DAVID", {"type": "update", "round": 7, "version": 6, "n": 4210,
+                    "W": transporte.empaquetar(W), "b": transporte.empaquetar(b)})   # se trocea solo si hace falta
+peer, msg = nodo.recv(timeout=30)                 # de cualquier sesión (entrante o saliente), ya reensamblado
+W = transporte.desempaquetar(msg["W"])            # acepta también listas (formato del CenFL)
+
+nodo.permitir(plan["participants"])               # el agregador solo acepta a los participantes de la ronda
+nodo.probe([{"id": "ALEJO", "host": "192.168.1.20", "port": 8080}, ...])   # -> {"ok": {id: rtt_s}, "fail": [...]}
+nodo.contador.por_tipo("tx")                      # {"update": {"bytes": ..., "msgs": ...}, "handshake": ..., ...}
+nodo.direccion()                                  # (IP de LAN o --advertise, puerto) para anunciar en register
+```
+
+Si ya existe una sesión con un peer (por ejemplo, él se conectó a nosotros), `send` la reutiliza: el agregador responde a los peers por las sesiones que ellos abrieron.
+
+### Claves en malla (una vez)
+
+Cada nodo necesita la pública de **todos** los demás, incluido MASTER (6 identidades en las 5 PCs).
+
+```
+python -m common.keys --genkey ERICK                 # cada uno, solo la suya
+python -m common.keys --export erick.pub             # escribe "ERICK=04..." para compartir
+# se juntan los 6 archivos en claves_malla.txt (las públicas no son secretas)
+python -m common.keys --import claves_malla.txt      # en cada nodo; todo o nada si una línea está mal
+python -m common.keys --list                         # comparar huellas entre todos
+```
+
+Además, **todas** las PCs abren TCP 8080 en el firewall (antes solo el master), porque cualquiera puede ser agregador; la PC que corre el orquestador y un peer abre también el 8081.
+
+### Medición de comunicación
+
+`ContadorBytes` cuenta bytes **en la red**: cabecera + ciphertext + TAG de cada trama, más el handshake (`handshake`) y los ACK (`ack`). Los trozos de un mensaje grande se atribuyen al tipo original (campo `of` del `chunk`), así que `por_tipo()` da directamente bytes de `update`, `global`, `state_handoff`, etc. Un `MasterServer` o `WorkerClient` también aceptan `contador=` para compartir uno entre sesiones.
+
+| Modelo | JSON de floats | float32 + base64 | ¿Cabe en un mensaje? |
+|---|---:|---:|---|
+| Adult, logística (93 parámetros) | ~1.9 KB | ~0.5 KB | Sí |
+| AG News softmax-4 (8 196) | ~169 KB | ~44 KB | Solo en binario |
+| AG News + momento (handoff FedAvgM) | ~338 KB | ~87 KB | No: 2 trozos |
+
+### Cambios en el modelo de amenazas
+
+- Ahora **cada peer que agrega ve en claro** los pesos de los demás durante su turno (antes solo el master). El canal sigue protegiendo el tránsito, pero la superficie de inferencia se reparte entre más nodos.
+- Hay más sesiones, una por cada par que se comunica, y cada una tiene sus propias claves efímeras. Comprometer una sesión no expone las demás.
+- `permitir()` es autorización **por rol** encima de la autenticación: un peer autenticado pero que no participa en la ronda no puede inyectar updates en el agregador (se descarta y queda en `rechazados`).
+
+Demo (un equipo, sockets reales): `python -m scripts.demo_malla` (agente D-UCB), `--policy rr`, `--grande` (fuerza troceado).

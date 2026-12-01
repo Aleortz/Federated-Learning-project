@@ -37,13 +37,14 @@ from common import protocol as P
 class WorkerClient:
     def __init__(self, worker_id, master_host=config.MASTER_HOST, port=config.PORT,
                  master_id=config.MASTER_ID, keydir=config.KEYDIR, verbose=False, on_message=None,
-                 reconnect_s=config.RECONNECT_S, on_connect=None):
+                 reconnect_s=config.RECONNECT_S, on_connect=None, contador=None):
         """
         on_message(msg)   se llama con cada mensaje autentico del master. Si es None,
                           los mensajes se encolan y se leen con recv().
         reconnect_s       segundos entre reintentos de conexion.
         on_connect()      se llama (en el hilo de conexion) cada vez que se establece
                           una sesion, incluida cada reconexion.
+        contador          protocol.ContadorBytes compartido (bytes por tipo); None = uno propio.
         """
         self.id = worker_id
         self.priv, autorizados = P.cargar_identidad(keydir, worker_id)
@@ -58,6 +59,7 @@ class WorkerClient:
         self.on_connect = on_connect
         self.reconnect_s = reconnect_s
         self._offline_hasta = 0.0           # simulacion de desconexion (ver desconectar())
+        self.contador = contador if contador is not None else P.ContadorBytes()
         self.inbox = queue.Queue()
         self.ses = None
         self._conectado = threading.Event()
@@ -113,7 +115,8 @@ class WorkerClient:
         except OSError:
             return None
         try:
-            return P.handshake_iniciador(c, self.id, self.priv, self.master_id, self.master_pub, self.verbose)
+            return P.handshake_iniciador(c, self.id, self.priv, self.master_id, self.master_pub, self.verbose,
+                                         contador=self.contador)
         except P.HandshakeError as e:
             print(f"[X] {e}")
         except (OSError, ConnectionError, ValueError) as e:

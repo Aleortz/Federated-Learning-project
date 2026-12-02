@@ -1,0 +1,724 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#fbf0f7" />
+    <meta
+      name="description"
+      content="Panel local para explorar y exportar la configuración propuesta de aprendizaje federado semidescentralizado."
+    />
+    <title>Diseño del sistema · SFL</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="./dashboard.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#inicio" aria-label="SFL, inicio">
+        <span class="brand-mark" aria-hidden="true">SFL</span>
+        <span class="brand-copy">
+          <strong>Federated Learning</strong>
+          <span>Panel de diseño</span>
+        </span>
+      </a>
+      <div class="topbar-meta">
+        <span class="local-indicator"><span aria-hidden="true"></span> Configuración local</span>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <span class="version-label">Diseño v1.0</span>
+      </div>
+    </header>
+
+    <main id="inicio" class="page">
+      <section class="intro">
+        <div class="intro-copy">
+          <p class="eyebrow">APRENDIZAJE FEDERADO · FASE 2</p>
+          <h1>Diseño del sistema</h1>
+          <p class="intro-description">
+            Explora los parámetros de la arquitectura semidescentralizada y prepara una configuración
+            reproducible para tus experimentos.
+          </p>
+        </div>
+        <span class="design-badge"><span aria-hidden="true"></span> Propuesta de diseño</span>
+      </section>
+
+      <div class="notice" role="note">
+        <span class="notice-icon" aria-hidden="true">i</span>
+        <p>
+          <strong>Alcance de ejecución.</strong> El diseño semidescentralizado sigue siendo una propuesta;
+          el monitor ejecuta el CenFL disponible (Adult, FedAvg y coordinador fijo) en simulación local.
+          Los parámetros de métodos y políticas nuevos se pueden configurar y exportar, pero aún no ejecutar.
+        </p>
+      </div>
+
+      <section class="overview" aria-label="Resumen del diseño">
+        <article class="overview-card">
+          <span class="overview-index">01 / DATOS</span>
+          <strong>3 <span>datasets nuevos</span></strong>
+          <p>AG News · Bank Marketing · Diabetes CDC</p>
+        </article>
+        <article class="overview-card">
+          <span class="overview-index">02 / AGREGACIÓN</span>
+          <strong>3 <span>métodos</span></strong>
+          <p>FedAvg · FedProx · FedAvgM</p>
+        </article>
+        <article class="overview-card">
+          <span class="overview-index">03 / SELECCIÓN</span>
+          <strong>3 <span>políticas</span></strong>
+          <p>Round-Robin · Lotería · Bandit UCB</p>
+        </article>
+        <article class="overview-card overview-card-total">
+          <span class="overview-index">GRILLA EXPERIMENTAL</span>
+          <strong>324 <span>corridas</span></strong>
+          <p>108 configuraciones × 3 semillas</p>
+        </article>
+      </section>
+
+      <section id="live-monitor" class="live-monitor" aria-labelledby="live-monitor-title">
+        <div class="live-monitor-heading">
+          <div>
+            <p class="eyebrow">EJECUCIÓN · OBSERVABILIDAD</p>
+            <h2 id="live-monitor-title">Monitoreo en tiempo real</h2>
+            <p>
+              Ejecuta el CenFL disponible y sigue sus métricas, clientes y eventos mientras se escriben
+              los resultados.
+            </p>
+          </div>
+          <span id="backend-indicator" class="backend-indicator is-offline">
+            <span aria-hidden="true"></span><span id="backend-label">Backend local desconectado</span>
+          </span>
+        </div>
+
+        <div class="monitor-notice" role="note">
+          <strong>Alcance de esta ejecución:</strong> el backend actual ejecuta Adult + FedAvg con
+          coordinador fijo. La desconexión que se puede programar aquí es una simulación local; no
+          desconecta tarjetas de red ni ejecuta todavía el agregador semidescentralizado del PDF.
+          Cada inicio corre una semilla; el barrido de semillas sigue siendo manual.
+        </div>
+
+        <div class="monitor-grid">
+          <section class="run-control-card" aria-labelledby="run-control-title">
+            <div class="run-control-heading">
+              <div>
+                <p class="side-heading">CENFL DISPONIBLE</p>
+                <h3 id="run-control-title">Control de ejecución</h3>
+              </div>
+              <span id="run-status-badge" class="run-status-badge">Sin ejecución</span>
+            </div>
+            <p class="run-control-copy">
+              Configura Adult, FedAvg y la política fija para el CenFL actual, o carga el preset compatible.
+              Los parámetros compartidos se toman del formulario.
+            </p>
+            <div class="run-buttons">
+              <button id="prepare-cenfl-button" class="button button-secondary" type="button">Cargar preset CenFL</button>
+              <button id="start-run-button" class="button button-primary" type="button" disabled>Iniciar ejecución</button>
+            </div>
+            <p id="run-message" class="run-message" role="status" aria-live="polite">
+              Inicia el servidor local para habilitar las ejecuciones y el monitoreo.
+            </p>
+            <div class="server-command">
+              <span>Desde <code>phase2_hardware_semifl\</code>:</span>
+              <code>python -m dashboard.server</code>
+            </div>
+
+            <fieldset class="drop-control">
+              <legend>Desconexión simulada opcional</legend>
+              <label class="drop-toggle">
+                <input id="simulate-drop" type="checkbox" />
+                <span>Simular caída y reconexión de un peer</span>
+              </label>
+              <div class="field-grid field-grid-three drop-fields">
+                <label class="field">
+                  <span>Peer</span>
+                  <select id="drop-worker" aria-label="Peer para simular desconexión"></select>
+                </label>
+                <label class="field">
+                  <span>Ronda</span>
+                  <input id="drop-round" type="number" min="1" max="200" value="4" step="1" />
+                </label>
+                <label class="field">
+                  <span>Fuera de línea (s)</span>
+                  <input id="drop-seconds" type="number" min="0.5" max="3600" value="12" step="0.5" />
+                </label>
+              </div>
+              <small class="field-hint">El worker se reconecta al terminar el intervalo y puede participar desde la siguiente ronda.</small>
+            </fieldset>
+          </section>
+
+          <section class="live-results" aria-label="Resultados de la ejecución en curso">
+            <div class="live-stats">
+              <article class="live-stat">
+                <span>RONDA</span>
+                <strong id="live-round">—</strong>
+                <small id="live-progress">Esperando ejecución</small>
+              </article>
+              <article class="live-stat">
+                <span>ACCURACY TEST</span>
+                <strong id="live-accuracy">—</strong>
+                <small>Modelo global</small>
+              </article>
+              <article class="live-stat">
+                <span>F1 MACRO</span>
+                <strong id="live-f1">—</strong>
+                <small>Modelo global</small>
+              </article>
+              <article class="live-stat">
+                <span>PEERS CONECTADOS</span>
+                <strong id="live-connected">—</strong>
+                <small id="live-client-summary">Sin peers registrados</small>
+              </article>
+            </div>
+
+            <div class="live-charts">
+              <figure class="live-chart">
+                <figcaption>
+                  <h3>Calidad del modelo</h3>
+                  <span>Accuracy y F1 macro por ronda</span>
+                </figcaption>
+                <div id="chart-quality" class="chart-canvas"></div>
+              </figure>
+              <figure class="live-chart">
+                <figcaption>
+                  <h3>Pérdida de prueba</h3>
+                  <span>Loss global por ronda</span>
+                </figcaption>
+                <div id="chart-loss" class="chart-canvas"></div>
+              </figure>
+              <figure class="live-chart">
+                <figcaption>
+                  <h3>Participación</h3>
+                  <span>Peers que respondieron frente a los esperados</span>
+                </figcaption>
+                <div id="chart-participation" class="chart-canvas"></div>
+              </figure>
+            </div>
+
+            <div class="live-detail-grid">
+              <section class="live-panel" aria-labelledby="live-clients-title">
+                <div class="live-panel-heading">
+                  <h3 id="live-clients-title">Estado de los peers</h3>
+                  <span id="client-count-label">0 peers</span>
+                </div>
+                <div id="live-clients" class="live-clients">
+                  <p class="empty-state">Los estados aparecerán al iniciar una ejecución.</p>
+                </div>
+              </section>
+              <section class="live-panel" aria-labelledby="live-events-title">
+                <div class="live-panel-heading">
+                  <h3 id="live-events-title">Eventos recientes</h3>
+                  <span id="event-count-label">0 eventos</span>
+                </div>
+                <ol id="live-events" class="live-events">
+                  <li class="empty-state">Las rondas, desconexiones y reconexiones aparecerán aquí.</li>
+                </ol>
+              </section>
+            </div>
+            <p id="live-data-error" class="live-data-error" role="status"></p>
+          </section>
+        </div>
+      </section>
+
+      <div class="workspace">
+        <aside class="side-column" aria-label="Navegación y arquitectura">
+          <nav class="section-nav" aria-label="Secciones de configuración">
+            <p class="side-heading">CONFIGURACIÓN</p>
+            <a href="#experimento"><span>01</span> Experimento</a>
+            <a href="#datos"><span>02</span> Datos y partición</a>
+            <a href="#entrenamiento"><span>03</span> Entrenamiento</a>
+            <a href="#agregacion"><span>04</span> Agregación</a>
+            <a href="#politica"><span>05</span> Selección</a>
+            <a href="#red"><span>06</span> Red y tolerancia</a>
+          </nav>
+
+          <section class="architecture-card" aria-labelledby="architecture-title">
+            <p class="side-heading">ARQUITECTURA</p>
+            <h2 id="architecture-title">Control central,<br />datos distribuidos.</h2>
+            <div class="architecture-flow" aria-label="Flujo de la arquitectura">
+              <span class="flow-node">Orquestador</span>
+              <span class="flow-line" aria-hidden="true"></span>
+              <span class="flow-node flow-node-peer">Peers</span>
+              <span class="flow-line" aria-hidden="true"></span>
+              <span class="flow-node flow-node-accent">Agregador rotativo</span>
+            </div>
+            <p>La política elige un peer disponible para agregar en cada ronda.</p>
+          </section>
+          <p class="source-note">Parámetros basados en <em>Diseño del sistema · versión 1.0</em>.</p>
+        </aside>
+
+        <form id="config-form" class="config-form" novalidate>
+          <section id="experimento" class="config-section" aria-labelledby="experimento-title">
+            <div class="section-heading">
+              <span class="section-number">01</span>
+              <div>
+                <h2 id="experimento-title">Experimento</h2>
+                <p>Define el entorno, el tamaño del grupo y la duración de la ejecución.</p>
+              </div>
+            </div>
+
+            <fieldset class="field-group">
+              <legend>Modo de ejecución</legend>
+              <div class="mode-options">
+                <label class="mode-option">
+                  <input type="radio" name="execution_mode" value="simulation" checked />
+                  <span class="mode-option-copy">
+                    <strong>Simulación local</strong>
+                    <small>10 peers · 50 rondas</small>
+                  </span>
+                  <span class="radio-mark" aria-hidden="true"></span>
+                </label>
+                <label class="mode-option">
+                  <input type="radio" name="execution_mode" value="physical" />
+                  <span class="mode-option-copy">
+                    <strong>5 PCs físicas</strong>
+                    <small>5 peers · 30 rondas</small>
+                  </span>
+                  <span class="radio-mark" aria-hidden="true"></span>
+                </label>
+              </div>
+              <small class="field-hint">Al cambiar de modo se cargan los valores recomendados; luego puedes ajustarlos.</small>
+            </fieldset>
+
+            <div class="field-grid field-grid-three">
+              <label class="field">
+                <span>Peers <span class="field-unit">n_clients</span></span>
+                <input name="n_clients" type="number" min="2" max="20" step="1" value="10" required />
+                <small class="field-hint">Simulación: 10 · Físico: 5</small>
+              </label>
+              <label class="field">
+                <span>Rondas <span class="field-unit">rounds</span></span>
+                <input name="rounds" type="number" min="1" max="200" step="1" value="50" required />
+                <small class="field-hint">50 para explorar el bandit con 10 peers</small>
+              </label>
+              <label class="field">
+                <span>Semillas <span class="field-unit">n_seeds</span></span>
+                <input name="n_seeds" type="number" min="1" max="20" step="1" value="3" required />
+                <small class="field-hint">Corridas por configuración</small>
+              </label>
+            </div>
+
+            <div class="field-grid field-grid-two">
+              <label class="field">
+                <span>Clientes mínimos <span class="field-unit">min_clients</span></span>
+                <input name="min_clients" type="number" min="1" max="20" step="1" value="2" required />
+                <small class="field-hint">Quórum necesario para agregar una ronda</small>
+              </label>
+              <label class="field">
+                <span>Nombre de ejecución <span class="field-unit">run_name</span></span>
+                <input name="run_name" type="text" maxlength="64" value="experimento_semifed" required />
+                <small class="field-hint">Identificador para los resultados</small>
+              </label>
+            </div>
+          </section>
+
+          <section id="datos" class="config-section" aria-labelledby="datos-title">
+            <div class="section-heading">
+              <span class="section-number">02</span>
+              <div>
+                <h2 id="datos-title">Datos y partición</h2>
+                <p>Selecciona el conjunto de datos y la distribución de muestras entre peers.</p>
+              </div>
+            </div>
+
+            <div class="field-grid field-grid-two">
+              <label class="field">
+                <span>Dataset <span class="field-unit">dataset</span></span>
+                <select name="dataset" required>
+                  <option value="bank">Bank Marketing</option>
+                  <option value="diabetes">Diabetes CDC</option>
+                  <option value="agnews">AG News</option>
+                  <option value="adult">Adult · regresión de referencia</option>
+                </select>
+                <small id="dataset-note" class="field-hint">41 188 filas · clasificación binaria · logística</small>
+              </label>
+              <label class="field">
+                <span>Semilla de partición <span class="field-unit">seed</span></span>
+                <input name="seed" type="number" min="0" max="2147483647" step="1" value="42" required />
+                <small class="field-hint">Misma semilla para reproducir los splits</small>
+              </label>
+            </div>
+
+            <fieldset class="field-group">
+              <legend>Distribución de datos</legend>
+              <div class="segmented-control">
+                <label><input type="radio" name="scheme" value="iid" /><span>IID</span></label>
+                <label><input type="radio" name="scheme" value="noniid" checked /><span>Dirichlet · non-IID</span></label>
+              </div>
+            </fieldset>
+
+            <div class="field-grid field-grid-three">
+              <label class="field" id="alpha-field">
+                <span>Concentración <span class="field-unit">alpha</span></span>
+                <select name="alpha" required>
+                  <option value="0.1">0.1 · alta heterogeneidad</option>
+                  <option value="0.5" selected>0.5 · intermedia</option>
+                  <option value="1.0">1.0 · menor heterogeneidad</option>
+                </select>
+                <small class="field-hint">Menor α produce más sesgo entre clientes</small>
+              </label>
+              <label class="field">
+                <span>Validación <span class="field-unit">val_frac</span></span>
+                <input name="val_frac" type="number" min="0.01" max="0.89" step="0.01" value="0.10" required />
+                <small class="field-hint">Fracción del dataset</small>
+              </label>
+              <label class="field">
+                <span>Prueba <span class="field-unit">test_frac</span></span>
+                <input name="test_frac" type="number" min="0.01" max="0.89" step="0.01" value="0.20" required />
+                <small class="field-hint">Evaluación global independiente</small>
+              </label>
+            </div>
+            <div class="field-grid field-grid-two">
+              <label class="field" id="min-js-field">
+                <span>JS mínima <span class="field-unit">min_js</span></span>
+                <input name="min_js" type="number" min="0" max="1" step="0.01" value="0" required />
+                <small class="field-hint">La propuesta recomienda 0 y reportar la heterogeneidad observada</small>
+              </label>
+              <label class="field">
+                <span>Tamaño mínimo de partición <span class="field-unit">min_partition_size</span></span>
+                <input name="min_partition_size" type="number" min="1" max="1000000" step="1" value="200" required />
+                <small class="field-hint">Muestras mínimas por peer</small>
+              </label>
+            </div>
+            <div id="dataset-callout" class="inline-note" role="status">
+              Bank Marketing: quitar la columna <code>duration</code> para evitar fuga de información.
+            </div>
+          </section>
+
+          <section id="entrenamiento" class="config-section" aria-labelledby="entrenamiento-title">
+            <div class="section-heading">
+              <span class="section-number">03</span>
+              <div>
+                <h2 id="entrenamiento-title">Entrenamiento</h2>
+                <p>Hiperparámetros del modelo lineal local, ejecutado en CPU con NumPy.</p>
+              </div>
+            </div>
+            <div class="field-grid field-grid-three">
+              <label class="field">
+                <span>Épocas locales <span class="field-unit">local_epochs</span></span>
+                <select name="local_epochs" required>
+                  <option value="1" selected>1 época</option>
+                  <option value="5">5 épocas</option>
+                </select>
+                <small class="field-hint">Valores del barrido experimental</small>
+              </label>
+              <label class="field">
+                <span>Tamaño de lote <span class="field-unit">batch_size</span></span>
+                <input name="batch_size" type="number" min="1" max="8192" step="1" value="64" required />
+                <small class="field-hint">Muestras por actualización SGD</small>
+              </label>
+              <label class="field">
+                <span>Tasa de aprendizaje <span class="field-unit">lr</span></span>
+                <input name="lr" type="number" min="0.000001" max="10" step="any" value="0.1" required />
+                <small class="field-hint">Optimizador SGD</small>
+              </label>
+              <label class="field">
+                <span>Regularización <span class="field-unit">l2</span></span>
+                <input name="l2" type="number" min="0" max="10" step="any" value="0.0001" required />
+                <small class="field-hint">Penalización L2</small>
+              </label>
+              <label class="field field-agnews-only">
+                <span>Dimensión hash <span class="field-unit">hash_dim</span></span>
+                <select name="hash_dim" required>
+                  <option value="1024">1 024 rasgos</option>
+                  <option value="2048" selected>2 048 rasgos</option>
+                  <option value="4096">4 096 rasgos</option>
+                  <option value="8192">8 192 rasgos</option>
+                </select>
+                <small class="field-hint">Potencia de 2; la propuesta usa 2 048</small>
+              </label>
+            </div>
+          </section>
+
+          <section id="agregacion" class="config-section" aria-labelledby="agregacion-title">
+            <div class="section-heading">
+              <span class="section-number">04</span>
+              <div>
+                <h2 id="agregacion-title">Agregación</h2>
+                <p>El método combina las actualizaciones; no determina quién agrega.</p>
+              </div>
+            </div>
+            <div class="method-options">
+              <label class="choice-card">
+                <input type="radio" name="method" value="fedavg" checked />
+                <span class="choice-card-body">
+                  <strong>FedAvg</strong>
+                  <small>Promedio ponderado por muestras. Línea base.</small>
+                </span>
+                <span class="radio-mark" aria-hidden="true"></span>
+              </label>
+              <label class="choice-card">
+                <input type="radio" name="method" value="fedprox" />
+                <span class="choice-card-body">
+                  <strong>FedProx</strong>
+                  <small>Término proximal para reducir client drift.</small>
+                </span>
+                <span class="radio-mark" aria-hidden="true"></span>
+              </label>
+              <label class="choice-card">
+                <input type="radio" name="method" value="fedavgm" />
+                <span class="choice-card-body">
+                  <strong>FedAvgM</strong>
+                  <small>Momento del servidor; estado durante el handoff.</small>
+                </span>
+                <span class="radio-mark" aria-hidden="true"></span>
+              </label>
+            </div>
+            <div id="fedprox-fields" class="dependent-fields field-grid field-grid-two" hidden>
+              <label class="field">
+                <span>Coeficiente proximal <span class="field-unit">mu</span></span>
+                <select name="mu" required>
+                  <option value="0.001">0.001</option>
+                  <option value="0.01" selected>0.01</option>
+                  <option value="0.1">0.1</option>
+                </select>
+                <small class="field-hint">El término proximal se calcula en cada peer</small>
+              </label>
+            </div>
+            <div id="fedavgm-fields" class="dependent-fields field-grid field-grid-three" hidden>
+              <label class="field">
+                <span>Momento del servidor <span class="field-unit">server_momentum</span></span>
+                <select name="server_momentum" required>
+                  <option value="0.7">0.7</option>
+                  <option value="0.9" selected>0.9</option>
+                </select>
+                <small class="field-hint">β de FedAvgM</small>
+              </label>
+              <label class="field">
+                <span>LR del servidor <span class="field-unit">server_lr</span></span>
+                <input name="server_lr" type="number" min="0.000001" max="10" step="any" value="1" required />
+                <small class="field-hint">ηs de FedAvgM</small>
+              </label>
+              <label class="field">
+                <span>Estado en handoff <span class="field-unit">momentum_handoff</span></span>
+                <select name="momentum_handoff" required>
+                  <option value="transfer" selected>Transferir momento</option>
+                  <option value="reset">Reiniciar momento</option>
+                </select>
+                <small class="field-hint">Transferir añade bytes al cambio de agregador</small>
+              </label>
+            </div>
+          </section>
+
+          <section id="politica" class="config-section" aria-labelledby="politica-title">
+            <div class="section-heading">
+              <span class="section-number">05</span>
+              <div>
+                <h2 id="politica-title">Selección del agregador</h2>
+                <p>La política elige un peer disponible al inicio de cada ronda.</p>
+              </div>
+            </div>
+            <div class="field-grid field-grid-three">
+              <label class="field">
+                <span>Política <span class="field-unit">policy</span></span>
+                <select name="policy" required>
+                  <option value="rr" selected>Round-Robin</option>
+                  <option value="lottery">Lotería</option>
+                  <option value="bandit">Bandit UCB</option>
+                  <option value="fixed">Fija · CenFL de referencia</option>
+                </select>
+                <small class="field-hint">Solo Bandit aprende de la recompensa observada</small>
+              </label>
+              <label class="field">
+                <span>Semilla de política <span class="field-unit">policy_seed</span></span>
+                <input name="policy_seed" type="number" min="0" max="2147483647" step="1" value="42" required />
+                <small class="field-hint">Reproduce la selección de Lotería</small>
+              </label>
+            </div>
+            <div id="bandit-fields" class="dependent-fields">
+              <div class="field-grid field-grid-two">
+                <label class="field">
+                  <span>Exploración UCB <span class="field-unit">bandit_c</span></span>
+                  <input name="bandit_c" type="number" min="0" max="10" step="any" value="1" required />
+                  <small class="field-hint">c = 1 en la propuesta</small>
+                </label>
+                <label class="field">
+                  <span>Ventana de recompensas <span class="field-unit">bandit_window</span></span>
+                  <input name="bandit_window" type="number" min="1" max="500" step="1" value="30" required />
+                  <small class="field-hint">Últimas 30 rondas</small>
+                </label>
+              </div>
+              <div class="reward-panel">
+                <div class="reward-heading">
+                  <strong>Pesos de recompensa</strong>
+                  <span>r = λ₁·Δacc − λ₂·tiempo − λ₃·bytes − λ₄·fallo</span>
+                </div>
+                <div class="field-grid field-grid-four">
+                  <label class="field field-compact">
+                    <span>λ₁ · accuracy</span>
+                    <input name="reward_l1" type="number" min="0" max="1" step="0.1" value="0" required />
+                  </label>
+                  <label class="field field-compact">
+                    <span>λ₂ · tiempo</span>
+                    <input name="reward_l2" type="number" min="0" max="1" step="0.1" value="0.6" required />
+                  </label>
+                  <label class="field field-compact">
+                    <span>λ₃ · bytes</span>
+                    <input name="reward_l3" type="number" min="0" max="1" step="0.1" value="0.2" required />
+                  </label>
+                  <label class="field field-compact">
+                    <span>λ₄ · fallo</span>
+                    <input name="reward_l4" type="number" min="0" max="1" step="0.1" value="1" required />
+                  </label>
+                </div>
+                <small class="field-hint">Se recorta la recompensa final al intervalo [−1, 1].</small>
+              </div>
+            </div>
+          </section>
+
+          <section id="red" class="config-section" aria-labelledby="red-title">
+            <div class="section-heading">
+              <span class="section-number">06</span>
+              <div>
+                <h2 id="red-title">Red y tolerancia a fallos</h2>
+                <p>Timeouts finitos y reintentos acotados mantienen el experimento bajo control.</p>
+              </div>
+            </div>
+            <div class="field-grid field-grid-four">
+              <label class="field">
+                <span>Timeout de ronda <span class="field-unit">round_timeout</span></span>
+                <input name="round_timeout" type="number" min="0.1" max="3600" step="any" value="30" required />
+                <small class="field-hint">Segundos</small>
+              </label>
+              <label class="field">
+                <span>Timeout de conexión <span class="field-unit">connect_timeout</span></span>
+                <input name="connect_timeout" type="number" min="0.1" max="3600" step="any" value="120" required />
+                <small class="field-hint">Segundos</small>
+              </label>
+              <label class="field">
+                <span>Reintentos <span class="field-unit">round_retries</span></span>
+                <input name="round_retries" type="number" min="0" max="20" step="1" value="1" required />
+                <small class="field-hint">Por ronda fallida</small>
+              </label>
+              <label class="field">
+                <span>Intervalo de reintento <span class="field-unit">retry_interval</span></span>
+                <input name="retry_interval" type="number" min="0.1" max="3600" step="any" value="3" required />
+                <small class="field-hint">Segundos entre intentos</small>
+              </label>
+              <label class="field">
+                <span>Timeout handoff <span class="field-unit">handoff_timeout</span></span>
+                <input name="handoff_timeout" type="number" min="0.1" max="3600" step="any" value="10" required />
+                <small class="field-hint">Segundos para transferir estado</small>
+              </label>
+              <label class="field">
+                <span>Intervalo de reconexión <span class="field-unit">reconnect_interval</span></span>
+                <input name="reconnect_interval" type="number" min="0.1" max="3600" step="any" value="4" required />
+                <small class="field-hint">Segundos entre reintentos del peer</small>
+              </label>
+            </div>
+            <div class="field-grid field-grid-three">
+              <label class="field">
+                <span>Pausa entre rondas <span class="field-unit">round_delay</span></span>
+                <input name="round_delay" type="number" min="0" max="3600" step="any" value="0" required />
+                <small class="field-hint">Segundos · útil para demos</small>
+              </label>
+              <label class="field">
+                <span>Puerto del peer <span class="field-unit">listen_port</span></span>
+                <input name="listen_port" type="number" min="1" max="65535" step="1" value="8080" required />
+                <small class="field-hint">8081 si comparte PC con el orquestador</small>
+              </label>
+              <label class="field">
+                <span>IP anunciada <span class="field-unit">advertise</span></span>
+                <input name="advertise" type="text" maxlength="64" placeholder="Vacío = IP del socket" />
+                <small class="field-hint">IP LAN; no uses 127.0.0.1 para otros peers</small>
+              </label>
+            </div>
+            <fieldset class="field-group simulation-only">
+              <legend>Heterogeneidad simulada</legend>
+              <div class="field-grid field-grid-three">
+                <label class="field">
+                  <span>Ancho de banda mínimo <span class="field-unit">sim_bw_min</span></span>
+                  <input name="sim_bw_min" type="number" min="1" max="100" step="any" value="1" required />
+                  <small class="field-hint">Mbps por peer</small>
+                </label>
+                <label class="field">
+                  <span>Ancho de banda máximo <span class="field-unit">sim_bw_max</span></span>
+                  <input name="sim_bw_max" type="number" min="1" max="100" step="any" value="100" required />
+                  <small class="field-hint">Mbps por peer</small>
+                </label>
+                <label class="field">
+                  <span>Caída máxima <span class="field-unit">sim_drop_max</span></span>
+                  <input name="sim_drop_max" type="number" min="0" max="0.2" step="0.01" value="0.2" required />
+                  <small class="field-hint">Probabilidad entre 0 y 0.2</small>
+                </label>
+              </div>
+            </fieldset>
+          </section>
+
+          <div class="form-footer">
+            <p>Los cambios se guardan automáticamente en este navegador.</p>
+            <button class="button button-quiet" id="reset-button" type="button">Restablecer valores iniciales</button>
+          </div>
+        </form>
+
+        <aside class="preview-column" aria-label="Vista previa de configuración">
+          <section class="preview-card">
+            <div class="preview-heading">
+              <div>
+                <p class="side-heading">RESUMEN DEL BORRADOR</p>
+                <h2>Tu configuración</h2>
+              </div>
+              <span id="validation-indicator" class="validation-indicator is-valid"><span aria-hidden="true"></span> Válida</span>
+            </div>
+            <div class="preview-scale">
+              <div class="preview-scale-item">
+                <strong id="summary-peers">10</strong>
+                <span>peers</span>
+              </div>
+              <span class="preview-scale-times" aria-hidden="true">×</span>
+              <div class="preview-scale-item">
+                <strong id="summary-rounds">50</strong>
+                <span>rondas</span>
+              </div>
+            </div>
+            <div class="preview-run-meta">
+              <span id="summary-mode" class="preview-mode">Simulación local</span>
+              <strong id="summary-run-name">experimento_semifed</strong>
+            </div>
+            <dl class="preview-facts">
+              <div class="preview-fact">
+                <dt>Datos y partición</dt>
+                <dd><strong id="summary-dataset">Bank Marketing</strong><small id="summary-partition">Dirichlet · non-IID · α 0.5</small></dd>
+              </div>
+              <div class="preview-fact">
+                <dt>Agregación</dt>
+                <dd><strong id="summary-method">FedAvg</strong><small id="summary-policy">Agregador: Round-Robin</small></dd>
+              </div>
+              <div class="preview-fact">
+                <dt>Entrenamiento</dt>
+                <dd><strong id="summary-training">1 época · batch 64</strong><small id="summary-optimizer">lr 0.1 · L2 0.0001</small></dd>
+              </div>
+              <div class="preview-fact">
+                <dt>Reproducibilidad</dt>
+                <dd><strong id="summary-seeds">3 semillas</strong><small id="summary-seed">Semilla base: 42</small></dd>
+              </div>
+            </dl>
+            <p id="validation-message" class="validation-message" role="status" aria-live="polite">
+              Parámetros dentro de los rangos definidos en el diseño.
+            </p>
+            <div class="preview-actions">
+              <button id="download-button" class="button button-primary" type="button">
+                <span aria-hidden="true">↓</span> Descargar JSON
+              </button>
+              <button id="copy-button" class="button button-secondary" type="button">Copiar JSON</button>
+              <button id="import-button" class="button button-secondary" type="button">Importar</button>
+              <input id="import-file" type="file" accept=".json,application/json" hidden />
+            </div>
+            <p id="action-message" class="action-message" role="status" aria-live="polite"></p>
+            <details class="json-disclosure">
+              <summary>Ver configuración JSON</summary>
+              <pre id="json-preview" class="json-preview" aria-label="JSON de configuración"></pre>
+            </details>
+          </section>
+          <section class="reading-card">
+            <p class="side-heading">PARA INTERPRETAR</p>
+            <p>FedAvg y FedProx no alteran la precisión por cambiar de agregador si no hay fallos. Compara esas políticas por comunicación y resiliencia.</p>
+            <a href="../README.md">Leer la guía de ejecución <span aria-hidden="true">↗</span></a>
+          </section>
+          <p class="privacy-note">La configuración permanece en este equipo. No se envían datos a ningún servidor.</p>
+        </aside>
+      </div>
+    </main>
+    <footer class="footer">
+      <span>Hardware-Aware Semi-Centralized Federated Learning</span>
+      <span>Panel local · Sin dependencias externas</span>
+    </footer>
+  </body>
+</html>

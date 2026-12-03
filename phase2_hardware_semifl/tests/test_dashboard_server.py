@@ -1,3 +1,6 @@
+import os
+
+from common import datasets
 import pytest
 
 from dashboard.server import RequestError, ensure_reconnect_observable, parse_run_request
@@ -90,3 +93,72 @@ def test_keeps_simulation_open_long_enough_to_observe_reconnection():
     assert delay > 0
     assert delay == config.round_delay
     assert ensure_reconnect_observable(config, None) == delay
+
+
+# ---------------------------------------------------------------- semidescentralizado
+import json
+import time
+
+from dashboard import server as dash
+
+
+def semi_request(network=None, **overrides):
+    config = {"dataset": "bank", "method": "fedavgm", "policy": "bandit", "n_clients": 3, "rounds": 3,
+              "scheme": "noniid", "alpha": 0.5, "min_js": 0.0, "round_timeout": 5.0, "round_retries": 1,
+              "retry_interval": 0.5, "connect_timeout": 30.0, "momentum_handoff": "transfer"}
+    config.update(overrides)
+    req = {"architecture": "semi", "config": config}
+    if network is not None:
+        req["network"] = network
+    return req
+
+
+def test_semi_request_valida_y_construye_la_config():
+    run_id, cfg, net = dash.parse_semi_request(
+        semi_request({"heterogeneo": True, "bw_min": 0.5, "bw_max": 5, "degradar": 2, "fallo_agregador": 3}))
+    assert run_id.startswith("dashboard_semi_") and cfg.method == "fedavgm" and cfg.dataset == "bank"
+    assert net == {"heterogeneo": True, "bw_min": 0.5, "bw_max": 5.0, "degradar": 2, "fallo_agregador": 3}
+
+
+@pytest.mark.parametrize(("network", "overrides", "message"), [
+    (None, {"method": "scaffold"}, "method"),
+    (None, {"n_clients": 30}, "entre 2 y 12"),
+    ({"degradar": 2}, {}, "red heterogénea"),
+    ({"heterogeneo": True, "fallo_agregador": 9}, {}, "dentro de las rondas"),
+    ({"heterogeneo": True, "bw_min": 5, "bw_max": 1}, {}, "ancho de banda"),
+    (None, {"lr": "0.1"}, "numérico"),
+])
+def test_semi_request_rechaza_valores_invalidos(network, overrides, message):
+    with pytest.raises(RequestError, match=message):
+        dash.parse_semi_request(semi_request(network, **overrides))
+
+
+def test_watch_rechaza_nombres_peligrosos():
+    for nombre in ("../x", "a/b", "", "a" * 90):
+        with pytest.raises(RequestError):
+            dash.watch_run({"run": nombre})
+
+
+@pytest.mark.integration
+def test_semi_desde_el_dashboard_de_extremo_a_extremo(tmp_path, monkeypatch):
+    if not os.path.exists(datasets.ruta_por_defecto("bank")):
+        pytest.skip("falta data/bank-additional-full.csv")
+    monkeypatch.setattr(dash, "RESULTS_DIR", tmp_path)
+    run_id, _ = dash.start_run(semi_request({"heterogeneo": True, "bw_min": 1, "bw_max": 10}))
+    fin = time.time() + 90
+    while time.time() < fin and dash.snapshot()["run"]["status"] == "running":
+        time.sleep(0.5)
+    snap = dash.snapshot()
+    assert snap["run"]["status"] == "completed", snap["run"]["error"]
+    assert snap["run"]["architecture"] == "semi" and snap["run"]["rounds_completed"] == 3
+    assert [m["aggregator"] for m in snap["metrics"]] and snap["trace"]
+    assert {p["id"] for p in snap["clients"]} == {"PEER_1", "PEER_2", "PEER_3"}
+    assert all(p["bw_mbps"] for p in snap["clients"])
+    assert snap["comm"]["bytes_data"] > 0 and "first" in snap["comm"]["handoffs"]
+    json.dumps(snap, allow_nan=False)                               # serializable para la API
+    # observar la misma carpeta como si fuera la demo fisica
+    dash._RUN["status"] = "completed"
+    assert dash.watch_run({"run": run_id}) == run_id
+    vista = dash.snapshot()
+    assert vista["run"]["mode"] == "watch" and vista["run"]["status"] == "completed"
+    assert any(r["run"] == run_id for r in dash.list_results())

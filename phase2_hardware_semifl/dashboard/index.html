@@ -8,7 +8,7 @@
       name="description"
       content="Panel local para explorar y exportar la configuración propuesta de aprendizaje federado semidescentralizado."
     />
-    <title>Diseño del sistema · SFL</title>
+    <title>FL semidescentralizado · SFL</title>
     <link rel="stylesheet" href="./styles.css" />
     <script src="./dashboard.js" defer></script>
   </head>
@@ -18,13 +18,13 @@
         <span class="brand-mark" aria-hidden="true">SFL</span>
         <span class="brand-copy">
           <strong>Federated Learning</strong>
-          <span>Panel de diseño</span>
+          <span>Panel de experimentos</span>
         </span>
       </a>
       <div class="topbar-meta">
         <span class="local-indicator"><span aria-hidden="true"></span> Configuración local</span>
         <span class="topbar-divider" aria-hidden="true"></span>
-        <span class="version-label">Diseño v1.0</span>
+        <span class="version-label">Diseño v1.0 · panel v2</span>
       </div>
     </header>
 
@@ -32,21 +32,21 @@
       <section class="intro">
         <div class="intro-copy">
           <p class="eyebrow">APRENDIZAJE FEDERADO · FASE 2</p>
-          <h1>Diseño del sistema</h1>
+          <h1>FL semidescentralizado</h1>
           <p class="intro-description">
-            Explora los parámetros de la arquitectura semidescentralizada y prepara una configuración
-            reproducible para tus experimentos.
+            Configura, ejecuta y observa el aprendizaje federado semidescentralizado: un orquestador que
+            coordina y un agregador que rota entre los peers según la política.
           </p>
         </div>
-        <span class="design-badge"><span aria-hidden="true"></span> Propuesta de diseño</span>
+        <span class="design-badge"><span aria-hidden="true"></span> Implementado · ejecutable</span>
       </section>
 
       <div class="notice" role="note">
         <span class="notice-icon" aria-hidden="true">i</span>
         <p>
-          <strong>Alcance de ejecución.</strong> El diseño semidescentralizado sigue siendo una propuesta;
-          el monitor ejecuta el CenFL disponible (Adult, FedAvg y coordinador fijo) en simulación local.
-          Los parámetros de métodos y políticas nuevos se pueden configurar y exportar, pero aún no ejecutar.
+          <strong>Qué se ejecuta.</strong> El FL semidescentralizado completo: los 3 datasets, FedAvg, FedProx y
+          FedAvgM, y las políticas Round-Robin, Lotería, agente D-UCB y Fija (CenFL), en simulación local con
+          sockets reales y cifrado. Para la demo en las 5 PCs, el panel observa los resultados del orquestador real.
         </p>
       </div>
 
@@ -64,12 +64,12 @@
         <article class="overview-card">
           <span class="overview-index">03 / SELECCIÓN</span>
           <strong>3 <span>políticas</span></strong>
-          <p>Round-Robin · Lotería · Bandit UCB</p>
+          <p>Round-Robin · Lotería · Agente D-UCB</p>
         </article>
         <article class="overview-card overview-card-total">
           <span class="overview-index">GRILLA EXPERIMENTAL</span>
-          <strong>324 <span>corridas</span></strong>
-          <p>108 configuraciones × 3 semillas</p>
+          <strong>108 <span>escenarios</span></strong>
+          <p>3 datasets × 3 métodos × 3 políticas × 4 distribuciones</p>
         </article>
       </section>
 
@@ -79,8 +79,8 @@
             <p class="eyebrow">EJECUCIÓN · OBSERVABILIDAD</p>
             <h2 id="live-monitor-title">Monitoreo en tiempo real</h2>
             <p>
-              Ejecuta el CenFL disponible y sigue sus métricas, clientes y eventos mientras se escriben
-              los resultados.
+              Ejecuta el FL semidescentralizado y observa en vivo quién agrega cada ronda, cuánto cuesta la
+              comunicación y cómo aprende el agente que elige al agregador.
             </p>
           </div>
           <span id="backend-indicator" class="backend-indicator is-offline">
@@ -88,28 +88,109 @@
           </span>
         </div>
 
-        <div class="monitor-notice" role="note">
-          <strong>Alcance de esta ejecución:</strong> el backend actual ejecuta Adult + FedAvg con
-          coordinador fijo. La desconexión que se puede programar aquí es una simulación local; no
-          desconecta tarjetas de red ni ejecuta todavía el agregador semidescentralizado del PDF.
-          Cada inicio corre una semilla; el barrido de semillas sigue siendo manual.
-        </div>
-
         <div class="monitor-grid">
           <section class="run-control-card" aria-labelledby="run-control-title">
             <div class="run-control-heading">
               <div>
-                <p class="side-heading">CENFL DISPONIBLE</p>
+                <p class="side-heading">EJECUCIÓN</p>
                 <h3 id="run-control-title">Control de ejecución</h3>
               </div>
               <span id="run-status-badge" class="run-status-badge">Sin ejecución</span>
             </div>
-            <p class="run-control-copy">
-              Configura Adult, FedAvg y la política fija para el CenFL actual, o carga el preset compatible.
-              Los parámetros compartidos se toman del formulario.
-            </p>
-            <div class="run-buttons">
+
+            <div class="run-mode-tabs" role="tablist" aria-label="Qué ejecutar">
+              <button class="run-mode-tab is-active" type="button" role="tab" data-run-mode="semi" aria-selected="true">Semidescentralizado</button>
+              <button class="run-mode-tab" type="button" role="tab" data-run-mode="watch" aria-selected="false">Demo física</button>
+              <button class="run-mode-tab" type="button" role="tab" data-run-mode="cenfl" aria-selected="false">CenFL</button>
+            </div>
+
+            <div class="run-mode-panel" data-run-panel="semi">
+              <p class="run-control-copy">
+                Orquestador y peers como hilos de este proceso, con sockets reales, canal cifrado en malla y
+                agregador rotativo. Dataset, método y política se toman del formulario de abajo.
+              </p>
+              <div class="run-config-chips" id="run-config-chips" aria-label="Configuración que se ejecutará"></div>
+              <div class="preset-buttons">
+                <button class="button button-secondary button-small" type="button" data-preset="agente">Demo: agente vs. red cambiante</button>
+                <button class="button button-secondary button-small" type="button" data-preset="handoff">Demo: FedAvgM y handoff</button>
+                <button class="button button-secondary button-small" type="button" data-preset="noniid">Demo: AG News no IID</button>
+              </div>
+              <fieldset class="drop-control">
+                <legend>Escenario de red simulado</legend>
+                <label class="drop-toggle">
+                  <input id="net-hetero" type="checkbox" checked />
+                  <span>Red heterogénea: cada peer con su ancho de banda (sección 06)</span>
+                </label>
+                <label class="drop-toggle">
+                  <input id="net-degrade-on" type="checkbox" />
+                  <span>Degradar el peer más rápido (÷40) desde la ronda</span>
+                </label>
+                <input id="net-degrade-round" class="inline-number" type="number" min="1" max="200" step="1" value="10" aria-label="Ronda de degradación" />
+                <label class="drop-toggle">
+                  <input id="net-fail-on" type="checkbox" />
+                  <span>Caída del agregador en la ronda</span>
+                </label>
+                <input id="net-fail-round" class="inline-number" type="number" min="1" max="200" step="1" value="5" aria-label="Ronda de caída del agregador" />
+                <small class="field-hint">El agregador caído no reporta: la ronda falla, la recompensa es −1 y la política elige a otro.</small>
+              </fieldset>
+            </div>
+
+            <div class="run-mode-panel" data-run-panel="watch" hidden>
+              <p class="run-control-copy">
+                Para la demo en las 5 PCs: abre este panel <strong>en la PC del orquestador</strong> y observa
+                la carpeta <code>results/&lt;run-name&gt;</code> mientras se escribe.
+              </p>
+              <label class="field field-compact">
+                <span>Ejecución</span>
+                <input id="watch-run" type="text" maxlength="80" list="watch-options" placeholder="demo_revision" />
+                <datalist id="watch-options"></datalist>
+              </label>
+              <small id="watch-list-hint" class="field-hint">Puedes elegir una ejecución anterior o escribir el run-name antes de arrancar.</small>
+              <div class="command-block" aria-label="Comandos para la demo física">
+                <span>PC del orquestador:</span>
+                <code id="cmd-orq"></code>
+                <span>PC del orquestador, otra terminal:</span>
+                <code id="cmd-peer-host"></code>
+                <span>Cada una de las otras PCs:</span>
+                <code id="cmd-peer"></code>
+              </div>
+              <label class="field field-compact">
+                <span>IP del orquestador</span>
+                <input id="watch-ip" type="text" maxlength="40" value="&lt;IP_BRYAN&gt;" />
+              </label>
+            </div>
+
+            <div class="run-mode-panel" data-run-panel="cenfl" hidden>
+              <p class="run-control-copy">
+                El CenFL original (coordinador fijo, Adult y FedAvg) como referencia, con desconexión simulada de un
+                worker. Para el CenFL con los datasets nuevos usa la política «Fija» en el modo semidescentralizado.
+              </p>
               <button id="prepare-cenfl-button" class="button button-secondary" type="button">Cargar preset CenFL</button>
+              <fieldset class="drop-control">
+                <legend>Desconexión simulada opcional</legend>
+                <label class="drop-toggle">
+                  <input id="simulate-drop" type="checkbox" />
+                  <span>Simular caída y reconexión de un peer</span>
+                </label>
+                <div class="field-grid field-grid-three drop-fields">
+                  <label class="field">
+                    <span>Peer</span>
+                    <select id="drop-worker" aria-label="Peer para simular desconexión"></select>
+                  </label>
+                  <label class="field">
+                    <span>Ronda</span>
+                    <input id="drop-round" type="number" min="1" max="200" value="4" step="1" />
+                  </label>
+                  <label class="field">
+                    <span>Fuera de línea (s)</span>
+                    <input id="drop-seconds" type="number" min="0.5" max="3600" value="12" step="0.5" />
+                  </label>
+                </div>
+                <small class="field-hint">El worker se reconecta al terminar el intervalo y puede participar desde la siguiente ronda.</small>
+              </fieldset>
+            </div>
+
+            <div class="run-buttons">
               <button id="start-run-button" class="button button-primary" type="button" disabled>Iniciar ejecución</button>
             </div>
             <p id="run-message" class="run-message" role="status" aria-live="polite">
@@ -119,62 +200,90 @@
               <span>Desde <code>phase2_hardware_semifl\</code>:</span>
               <code>python -m dashboard.server</code>
             </div>
-
-            <fieldset class="drop-control">
-              <legend>Desconexión simulada opcional</legend>
-              <label class="drop-toggle">
-                <input id="simulate-drop" type="checkbox" />
-                <span>Simular caída y reconexión de un peer</span>
-              </label>
-              <div class="field-grid field-grid-three drop-fields">
-                <label class="field">
-                  <span>Peer</span>
-                  <select id="drop-worker" aria-label="Peer para simular desconexión"></select>
-                </label>
-                <label class="field">
-                  <span>Ronda</span>
-                  <input id="drop-round" type="number" min="1" max="200" value="4" step="1" />
-                </label>
-                <label class="field">
-                  <span>Fuera de línea (s)</span>
-                  <input id="drop-seconds" type="number" min="0.5" max="3600" value="12" step="0.5" />
-                </label>
-              </div>
-              <small class="field-hint">El worker se reconecta al terminar el intervalo y puede participar desde la siguiente ronda.</small>
-            </fieldset>
           </section>
 
           <section class="live-results" aria-label="Resultados de la ejecución en curso">
-            <div class="live-stats">
+            <div class="live-stats live-stats-six">
               <article class="live-stat">
                 <span>RONDA</span>
                 <strong id="live-round">—</strong>
                 <small id="live-progress">Esperando ejecución</small>
               </article>
+              <article class="live-stat live-stat-accent">
+                <span>AGREGADOR</span>
+                <strong id="live-aggregator">—</strong>
+                <small id="live-policy">Política</small>
+              </article>
               <article class="live-stat">
                 <span>ACCURACY TEST</span>
                 <strong id="live-accuracy">—</strong>
-                <small>Modelo global</small>
+                <small id="live-auc">Modelo global</small>
               </article>
               <article class="live-stat">
                 <span>F1 MACRO</span>
                 <strong id="live-f1">—</strong>
-                <small>Modelo global</small>
+                <small id="live-method">Modelo global</small>
               </article>
               <article class="live-stat">
-                <span>PEERS CONECTADOS</span>
+                <span>PLANO DE DATOS</span>
+                <strong id="live-bytes">—</strong>
+                <small id="live-bytes-detail">Updates + global + handoff</small>
+              </article>
+              <article class="live-stat">
+                <span>PEERS</span>
                 <strong id="live-connected">—</strong>
                 <small id="live-client-summary">Sin peers registrados</small>
               </article>
+            </div>
+
+            <div class="semi-grid">
+              <figure class="live-chart topology-card">
+                <figcaption>
+                  <h3>Topología de la ronda</h3>
+                  <span id="topology-caption">Orquestador (control) y peers (datos); el agregador cambia cada ronda</span>
+                </figcaption>
+                <div id="topology" class="topology-canvas"></div>
+              </figure>
+              <section class="live-panel timeline-card" aria-labelledby="timeline-title">
+                <div class="live-panel-heading">
+                  <h3 id="timeline-title">Agregador por ronda</h3>
+                  <span id="timeline-label">—</span>
+                </div>
+                <div id="aggregator-timeline" class="aggregator-timeline">
+                  <p class="empty-state">Cada ronda aparecerá con el color de su agregador.</p>
+                </div>
+                <div id="timeline-legend" class="timeline-legend"></div>
+              </section>
             </div>
 
             <div class="live-charts">
               <figure class="live-chart">
                 <figcaption>
                   <h3>Calidad del modelo</h3>
-                  <span>Accuracy y F1 macro por ronda</span>
+                  <span>Accuracy, F1 macro y AUC por ronda</span>
                 </figcaption>
                 <div id="chart-quality" class="chart-canvas"></div>
+              </figure>
+              <figure class="live-chart">
+                <figcaption>
+                  <h3>Duración de la ronda</h3>
+                  <span>Segundos: depende de quién agrega</span>
+                </figcaption>
+                <div id="chart-duration" class="chart-canvas"></div>
+              </figure>
+              <figure class="live-chart">
+                <figcaption>
+                  <h3>Recompensa de la política</h3>
+                  <span>r = −T/T<sub>ref</sub> − β·cuota (−1 si el agregador cae)</span>
+                </figcaption>
+                <div id="chart-reward" class="chart-canvas"></div>
+              </figure>
+              <figure class="live-chart">
+                <figcaption>
+                  <h3>Comunicación por ronda</h3>
+                  <span>KB del plano de datos por tipo de mensaje</span>
+                </figcaption>
+                <div id="chart-bytes" class="chart-canvas"></div>
               </figure>
               <figure class="live-chart">
                 <figcaption>
@@ -195,7 +304,7 @@
             <div class="live-detail-grid">
               <section class="live-panel" aria-labelledby="live-clients-title">
                 <div class="live-panel-heading">
-                  <h3 id="live-clients-title">Estado de los peers</h3>
+                  <h3 id="live-clients-title">Peers y estado del agente</h3>
                   <span id="client-count-label">0 peers</span>
                 </div>
                 <div id="live-clients" class="live-clients">
@@ -420,7 +529,6 @@
                   <option value="1024">1 024 rasgos</option>
                   <option value="2048" selected>2 048 rasgos</option>
                   <option value="4096">4 096 rasgos</option>
-                  <option value="8192">8 192 rasgos</option>
                 </select>
                 <small class="field-hint">Potencia de 2; la propuesta usa 2 048</small>
               </label>
@@ -468,6 +576,7 @@
                   <option value="0.001">0.001</option>
                   <option value="0.01" selected>0.01</option>
                   <option value="0.1">0.1</option>
+                  <option value="1">1</option>
                 </select>
                 <small class="field-hint">El término proximal se calcula en cada peer</small>
               </label>
@@ -511,58 +620,40 @@
                 <select name="policy" required>
                   <option value="rr" selected>Round-Robin</option>
                   <option value="lottery">Lotería</option>
-                  <option value="bandit">Bandit UCB</option>
+                  <option value="bandit">Agente D-UCB (propuesta)</option>
                   <option value="fixed">Fija · CenFL de referencia</option>
                 </select>
-                <small class="field-hint">Solo Bandit aprende de la recompensa observada</small>
-              </label>
-              <label class="field">
-                <span>Semilla de política <span class="field-unit">policy_seed</span></span>
-                <input name="policy_seed" type="number" min="0" max="2147483647" step="1" value="42" required />
-                <small class="field-hint">Reproduce la selección de Lotería</small>
+                <small class="field-hint">Solo el agente aprende de la recompensa; Fija = CenFL (siempre el mismo peer)</small>
               </label>
             </div>
             <div id="bandit-fields" class="dependent-fields">
-              <div class="field-grid field-grid-two">
+              <div class="field-grid field-grid-three">
                 <label class="field">
-                  <span>Exploración UCB <span class="field-unit">bandit_c</span></span>
-                  <input name="bandit_c" type="number" min="0" max="10" step="any" value="1" required />
-                  <small class="field-hint">c = 1 en la propuesta</small>
+                  <span>Exploración <span class="field-unit">bandit_c</span></span>
+                  <input name="bandit_c" type="number" min="0" max="10" step="any" value="0.05" required />
+                  <small class="field-hint">Bono UCB; las recompensas viven en [−1, 0]</small>
                 </label>
                 <label class="field">
-                  <span>Ventana de recompensas <span class="field-unit">bandit_window</span></span>
-                  <input name="bandit_window" type="number" min="1" max="500" step="1" value="30" required />
-                  <small class="field-hint">Últimas 30 rondas</small>
+                  <span>Olvido <span class="field-unit">bandit_gamma</span></span>
+                  <input name="bandit_gamma" type="number" min="0.5" max="1" step="0.01" value="0.95" required />
+                  <small class="field-hint">Memoria ≈ 1/(1−γ) = 20 rondas; 1 = UCB1</small>
+                </label>
+                <label class="field">
+                  <span>Equidad <span class="field-unit">reward_beta</span></span>
+                  <input name="reward_beta" type="number" min="0" max="1" step="0.05" value="0.1" required />
+                  <small class="field-hint">Penaliza repetir siempre el mismo agregador</small>
                 </label>
               </div>
               <div class="reward-panel">
                 <div class="reward-heading">
-                  <strong>Pesos de recompensa</strong>
-                  <span>r = λ₁·Δacc − λ₂·tiempo − λ₃·bytes − λ₄·fallo</span>
+                  <strong>Recompensa del agente (miope)</strong>
+                  <span>r = −T/T_ref − β·cuota · −1 si el agregador no reporta</span>
                 </div>
-                <div class="field-grid field-grid-four">
-                  <label class="field field-compact">
-                    <span>λ₁ · accuracy</span>
-                    <input name="reward_l1" type="number" min="0" max="1" step="0.1" value="0" required />
-                  </label>
-                  <label class="field field-compact">
-                    <span>λ₂ · tiempo</span>
-                    <input name="reward_l2" type="number" min="0" max="1" step="0.1" value="0.6" required />
-                  </label>
-                  <label class="field field-compact">
-                    <span>λ₃ · bytes</span>
-                    <input name="reward_l3" type="number" min="0" max="1" step="0.1" value="0.2" required />
-                  </label>
-                  <label class="field field-compact">
-                    <span>λ₄ · fallo</span>
-                    <input name="reward_l4" type="number" min="0" max="1" step="0.1" value="1" required />
-                  </label>
-                </div>
-                <small class="field-hint">Se recorta la recompensa final al intervalo [−1, 1].</small>
+                <small class="field-hint">T es el tiempo real de la ronda; T_ref se ajusta solo (4 × la mediana reciente).
+                  La política de Lotería usa la semilla de partición.</small>
               </div>
             </div>
           </section>
-
           <section id="red" class="config-section" aria-labelledby="red-title">
             <div class="section-heading">
               <span class="section-number">06</span>
@@ -621,27 +712,21 @@
               </label>
             </div>
             <fieldset class="field-group simulation-only">
-              <legend>Heterogeneidad simulada</legend>
-              <div class="field-grid field-grid-three">
+              <legend>Red heterogénea simulada</legend>
+              <div class="field-grid field-grid-two">
                 <label class="field">
                   <span>Ancho de banda mínimo <span class="field-unit">sim_bw_min</span></span>
-                  <input name="sim_bw_min" type="number" min="1" max="100" step="any" value="1" required />
-                  <small class="field-hint">Mbps por peer</small>
+                  <input name="sim_bw_min" type="number" min="0.01" max="1000" step="any" value="0.1" required />
+                  <small class="field-hint">Mbps; se sortea uno por peer (log-uniforme, con la semilla)</small>
                 </label>
                 <label class="field">
                   <span>Ancho de banda máximo <span class="field-unit">sim_bw_max</span></span>
-                  <input name="sim_bw_max" type="number" min="1" max="100" step="any" value="100" required />
-                  <small class="field-hint">Mbps por peer</small>
-                </label>
-                <label class="field">
-                  <span>Caída máxima <span class="field-unit">sim_drop_max</span></span>
-                  <input name="sim_drop_max" type="number" min="0" max="0.2" step="0.01" value="0.2" required />
-                  <small class="field-hint">Probabilidad entre 0 y 0.2</small>
+                  <input name="sim_bw_max" type="number" min="0.01" max="1000" step="any" value="10" required />
+                  <small class="field-hint">Mbps. Para AG News (44 KB por mensaje) conviene ×30</small>
                 </label>
               </div>
             </fieldset>
           </section>
-
           <div class="form-footer">
             <p>Los cambios se guardan automáticamente en este navegador.</p>
             <button class="button button-quiet" id="reset-button" type="button">Restablecer valores iniciales</button>

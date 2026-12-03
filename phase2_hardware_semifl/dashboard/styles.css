@@ -1875,3 +1875,481 @@ code {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* =====================================================================
+   Panel v2: ejecución y monitoreo del FL semidescentralizado
+   ===================================================================== */
+.run-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  margin: 12px 0 4px;
+  padding: 3px;
+  border-radius: 6px;
+  background: var(--paper-deep);
+}
+
+.run-mode-tab {
+  min-height: 30px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--body);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.run-mode-tab.is-active {
+  background: var(--white);
+  color: var(--accent-dark);
+  box-shadow: 0 1px 3px rgb(75 27 68 / 14%);
+}
+
+.run-mode-tab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.run-mode-panel {
+  display: grid;
+  gap: 8px;
+}
+
+.run-mode-panel[hidden] {
+  display: none;
+}
+
+.run-config-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.run-chip {
+  padding: 3px 7px;
+  border-radius: 99px;
+  background: var(--violet-pale);
+  color: var(--violet-dark);
+  font-size: 9.5px;
+  font-weight: 650;
+}
+
+.run-chip.is-accent {
+  background: var(--accent-pale);
+  color: var(--accent-dark);
+}
+
+.preset-buttons {
+  display: grid;
+  gap: 5px;
+}
+
+.button-small {
+  min-height: 30px;
+  padding: 5px 9px;
+  font-size: 10.5px;
+}
+
+.inline-number {
+  width: 72px;
+  min-height: 28px;
+  margin: 2px 0 4px 22px;
+  padding: 3px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--white);
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.inline-number:disabled {
+  opacity: 0.45;
+}
+
+.drop-control .drop-toggle + .drop-toggle {
+  margin-top: 6px;
+}
+
+.command-block {
+  display: grid;
+  gap: 3px;
+  padding: 9px;
+  border-radius: 4px;
+  background: var(--ink);
+  color: #e9d6e5;
+  font-size: 9.5px;
+}
+
+.command-block code {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--white);
+  font-size: 9.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.live-stats-six {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.live-stat-accent {
+  background: var(--accent-pale);
+}
+
+.live-stat-accent strong {
+  color: var(--accent-dark);
+}
+
+.semi-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.topology-card {
+  margin: 0;
+}
+
+.topology-canvas {
+  min-height: 272px;
+}
+
+.topology-canvas svg {
+  display: block;
+  width: 100%;
+  height: 272px;
+}
+
+.topo-control {
+  stroke: var(--line-strong);
+  stroke-dasharray: 3 4;
+  stroke-width: 1;
+}
+
+.topo-update {
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  opacity: 0.75;
+}
+
+.topo-update.is-missing {
+  stroke: var(--muted);
+  stroke-dasharray: 2 3;
+  opacity: 0.6;
+}
+
+.topo-handoff {
+  fill: none;
+  stroke: var(--coral);
+  stroke-width: 2;
+  stroke-dasharray: 5 3;
+}
+
+.topo-node {
+  fill: var(--white);
+  stroke: var(--line-strong);
+  stroke-width: 1.5;
+}
+
+.topo-node.is-aggregator {
+  fill: var(--accent);
+  stroke: var(--accent-dark);
+}
+
+.topo-node.is-orchestrator {
+  fill: var(--violet-dark);
+  stroke: var(--violet-dark);
+}
+
+.topo-node.is-down {
+  fill: var(--paper-deep);
+  stroke: var(--accent-dark);
+  stroke-dasharray: 3 2;
+}
+
+.topo-node.is-degraded {
+  stroke: var(--coral);
+  stroke-width: 2.5;
+}
+
+.topo-label {
+  fill: var(--ink);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.topo-label.is-light {
+  fill: var(--white);
+}
+
+.topo-sub {
+  fill: var(--muted);
+  font-size: 8.5px;
+}
+
+.topo-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.topo-legend i {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  margin-right: 4px;
+  vertical-align: middle;
+  border-top: 2px solid var(--accent);
+}
+
+.topo-legend i.is-control {
+  border-top: 1px dashed var(--line-strong);
+}
+
+.topo-legend i.is-handoff {
+  border-top: 2px dashed var(--coral);
+}
+
+.timeline-card {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+}
+
+.aggregator-timeline {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 4px;
+  min-height: 150px;
+  max-height: 210px;
+  padding: 10px 11px;
+  overflow: auto;
+}
+
+.timeline-cell {
+  position: relative;
+  display: grid;
+  width: 30px;
+  height: 34px;
+  place-items: center;
+  border-radius: 4px;
+  color: var(--white);
+  font-size: 9px;
+  font-weight: 750;
+  line-height: 1;
+}
+
+.timeline-cell small {
+  display: block;
+  margin-top: 2px;
+  font-size: 7.5px;
+  font-weight: 600;
+  opacity: 0.9;
+}
+
+.timeline-cell.is-failed {
+  background: repeating-linear-gradient(135deg, var(--accent-pale), var(--accent-pale) 4px, #f6cfe3 4px, #f6cfe3 8px) !important;
+  color: var(--accent-dark);
+}
+
+.timeline-cell.is-current {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.timeline-cell .handoff-dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--white);
+  border-radius: 50%;
+  background: var(--coral);
+}
+
+.timeline-cell .handoff-dot.is-lost {
+  background: var(--ink);
+}
+
+.timeline-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 7px 11px 9px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.timeline-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.timeline-legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+.peer-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 9.5px;
+}
+
+.peer-table th {
+  position: sticky;
+  top: 0;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 8.5px;
+  font-weight: 750;
+  letter-spacing: 0.4px;
+  text-align: left;
+}
+
+.peer-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.peer-table tr.is-aggregator td {
+  background: var(--accent-pale);
+}
+
+.peer-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 5px;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+
+.peer-tag {
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 99px;
+  background: var(--paper-deep);
+  color: var(--muted);
+  font-size: 8px;
+  font-weight: 700;
+}
+
+.peer-tag.is-agg {
+  background: var(--accent);
+  color: var(--white);
+}
+
+.peer-tag.is-holder {
+  background: var(--coral-pale);
+  color: #a3361f;
+}
+
+.peer-tag.is-bad {
+  background: var(--accent-pale);
+  color: var(--accent-dark);
+}
+
+.live-clients:has(.peer-table) {
+  max-height: 230px;
+}
+
+@media (max-width: 1190px) {
+  .live-stats-six {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .live-stats-six .live-stat:nth-child(4) {
+    border-left: 0;
+  }
+
+  .semi-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .live-stats-six {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Graficos de linea (faltaban estilos: los textos salian al tamano por defecto) */
+.chart-grid-line {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.chart-axis-label {
+  fill: var(--muted);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.chart-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.chart-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.live-detail-grid.is-semi {
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+}
+
+.live-clients:has(.peer-table) {
+  overflow-x: auto;
+}
+
+.topo-handoff-label {
+  fill: #a3361f;
+  font-weight: 700;
+}
+
+.topo-agg-label {
+  fill: var(--accent-dark);
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+
+.command-block code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--white);
+}
+
+.semi-grid[hidden] {
+  display: none;
+}

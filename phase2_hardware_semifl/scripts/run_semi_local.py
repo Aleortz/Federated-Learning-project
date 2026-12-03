@@ -33,7 +33,7 @@ from worker_node.peer import Peer, fallo_una_vez
 
 
 def simular_semi(cfg, csv=None, heterogeneo=False, degradar=None, fallo_agregador=None,
-                 graficos=True, dataset=None, bw_rango=(0.1, 10.0)):
+                 graficos=True, dataset=None, bw_rango=(0.1, 10.0), al_preparar=None):
     """Devuelve (resumen, directorio_de_resultados, anchos_de_banda)."""
     ids = [f"PEER_{i + 1}" for i in range(cfg.n_clients)]
     ds = dataset or datasets.cargar(cfg.dataset, csv, cfg.val_frac, cfg.test_frac, cfg.seed, cfg.hash_dim,
@@ -42,6 +42,8 @@ def simular_semi(cfg, csv=None, heterogeneo=False, degradar=None, fallo_agregado
     lo, hi = bw_rango                        # Mbps; con modelos grandes (AG News) conviene escalarlo
     bw = ({p: float(np.exp(rng.uniform(np.log(lo), np.log(hi)))) for p in ids} if heterogeneo else {})
     rapido = max(bw, key=bw.get) if bw else None
+    if al_preparar:                          # p. ej. el dashboard, para mostrar la red simulada
+        al_preparar({"bw_mbps": dict(bw), "degradado": rapido if degradar else None, "desde_ronda": degradar})
     fallo = fallo_una_vez(fallo_agregador) if fallo_agregador else None
     peers, hilos, handlers = [], [], []
 

@@ -1,7 +1,7 @@
 'use strict';
 
 (() => {
-  const STORAGE_KEY = 'sfl.semidescentralized.dashboard.v1';
+  const STORAGE_KEY = 'sfl.semidescentralized.dashboard.v2';
   const form = document.getElementById('config-form');
   const preview = document.getElementById('json-preview');
   const validationIndicator = document.getElementById('validation-indicator');
@@ -18,6 +18,10 @@
   const dropToggle = document.getElementById('simulate-drop');
   let backendAvailable = false;
   let liveRunStatus = 'idle';
+  let runMode = 'semi';
+  const LR_RECOMENDADO = { adult: 0.1, bank: 0.1, diabetes: 0.1, agnews: 1.0 };
+  const PEER_COLORS = ['#bd1e7a', '#74428a', '#f15d42', '#2f7d8c', '#c98a1b', '#4f6bd8',
+    '#35704d', '#9b4dca', '#d4577f', '#5a6b7d', '#a3361f', '#1e9bbd'];
   const numberFields = new Set([
     'n_clients',
     'rounds',
@@ -37,13 +41,9 @@
     'mu',
     'server_momentum',
     'server_lr',
-    'policy_seed',
     'bandit_c',
-    'bandit_window',
-    'reward_l1',
-    'reward_l2',
-    'reward_l3',
-    'reward_l4',
+    'bandit_gamma',
+    'reward_beta',
     'round_timeout',
     'connect_timeout',
     'round_retries',
@@ -54,7 +54,6 @@
     'listen_port',
     'sim_bw_min',
     'sim_bw_max',
-    'sim_drop_max',
   ]);
   const importedFields = new Set([
     'execution_mode',
@@ -64,8 +63,8 @@
   ]);
   const datasetInfo = {
     agnews: {
-      note: '120 000 artículos · 4 clases · softmax con rasgos hash',
-      warning: 'AG News: hashing estable de unigramas y bigramas en 2 048 dimensiones.',
+      note: '30 000 de 120 000 noticias · 4 clases · softmax con rasgos hash',
+      warning: 'AG News: hashing crc32 de unigramas y bigramas; usa lr 1.0 y un ancho de banda ×30 (mensajes de ~44 KB).',
     },
     bank: {
       note: '41 188 filas · clasificación binaria · logística',
@@ -105,15 +104,11 @@
     server_momentum: 0.9,
     server_lr: 1,
     momentum_handoff: 'transfer',
-    policy: 'rr',
-    policy_seed: 42,
-    bandit_c: 1,
-    bandit_window: 30,
-    reward_l1: 0,
-    reward_l2: 0.6,
-    reward_l3: 0.2,
-    reward_l4: 1,
-    round_timeout: 30,
+    policy: 'bandit',
+    bandit_c: 0.05,
+    bandit_gamma: 0.95,
+    reward_beta: 0.1,
+    round_timeout: 10,
     connect_timeout: 120,
     round_retries: 1,
     retry_interval: 3,
@@ -122,10 +117,13 @@
     round_delay: 0,
     listen_port: 8080,
     advertise: '',
-    sim_bw_min: 1,
-    sim_bw_max: 100,
-    sim_drop_max: 0.2,
+    sim_bw_min: 0.1,
+    sim_bw_max: 10,
   };
+
+  const DATASET_NAMES = { agnews: 'AG News', bank: 'Bank Marketing', diabetes: 'Diabetes CDC', adult: 'Adult' };
+  const METHOD_NAMES = { fedavg: 'FedAvg', fedprox: 'FedProx', fedavgm: 'FedAvgM' };
+  const POLICY_NAMES = { rr: 'Round-Robin', lottery: 'Lotería', bandit: 'Agente D-UCB', fixed: 'Fija (CenFL)' };
 
   function setField(name, value) {
     const controls = form.elements[name];
@@ -143,8 +141,8 @@
     if (!config || typeof config !== 'object' || Array.isArray(config)) {
       throw new Error('El archivo debe contener un objeto JSON.');
     }
-    if (requireVersion && config.schema_version !== 1) {
-      throw new Error('Versión de esquema no compatible; se esperaba schema_version: 1.');
+    if (requireVersion && config.schema_version !== 2) {
+      throw new Error('Versión de esquema no compatible; se esperaba schema_version: 2 (panel v2).');
     }
     const unknownFields = Object.keys(config).filter((key) => key !== 'schema_version' && !importedFields.has(key));
     if (unknownFields.length > 0) {
@@ -254,7 +252,7 @@
 
   function configForExport(config) {
     return {
-      schema_version: 1,
+      schema_version: 2,
       execution_mode: config.execution_mode,
       dataset: config.dataset,
       method: config.method,
@@ -269,7 +267,6 @@
       lr: config.lr,
       l2: config.l2,
       seed: config.seed,
-      policy_seed: config.policy_seed,
       val_frac: config.val_frac,
       test_frac: config.test_frac,
       scheme: config.scheme,
@@ -281,11 +278,8 @@
       server_lr: config.server_lr,
       momentum_handoff: config.momentum_handoff,
       bandit_c: config.bandit_c,
-      bandit_window: config.bandit_window,
-      reward_l1: config.reward_l1,
-      reward_l2: config.reward_l2,
-      reward_l3: config.reward_l3,
-      reward_l4: config.reward_l4,
+      bandit_gamma: config.bandit_gamma,
+      reward_beta: config.reward_beta,
       round_timeout: config.round_timeout,
       connect_timeout: config.connect_timeout,
       round_retries: config.round_retries,
@@ -298,7 +292,6 @@
       hash_dim: config.hash_dim,
       sim_bw_min: config.sim_bw_min,
       sim_bw_max: config.sim_bw_max,
-      sim_drop_max: config.sim_drop_max,
     };
   }
 
@@ -327,14 +320,9 @@
     }
 
     const modeNames = { simulation: 'Simulación local', physical: '5 PCs físicas' };
-    const datasetNames = {
-      agnews: 'AG News',
-      bank: 'Bank Marketing',
-      diabetes: 'Diabetes CDC',
-      adult: 'Adult',
-    };
-    const methodNames = { fedavg: 'FedAvg', fedprox: 'FedProx', fedavgm: 'FedAvgM' };
-    const policyNames = { rr: 'Round-Robin', lottery: 'Lotería', bandit: 'Bandit UCB', fixed: 'Fija' };
+    const datasetNames = DATASET_NAMES;
+    const methodNames = METHOD_NAMES;
+    const policyNames = POLICY_NAMES;
     document.getElementById('summary-peers').textContent = config.n_clients;
     document.getElementById('summary-rounds').textContent = config.rounds;
     document.getElementById('summary-mode').textContent = modeNames[config.execution_mode];
@@ -362,6 +350,7 @@
     setActionMessage('');
     updatePreview();
     updateDropControls();
+    updateRunPanel();
   }
 
   function loadSavedConfig() {
@@ -468,6 +457,7 @@
       min_partition_size: 200,
     });
     persistAndRender();
+    setRunMode('cenfl');
     setRunMessage('Preset listo: Adult, FedAvg, coordinador fijo, 4 peers y 10 rondas.', 'success');
   }
 
@@ -507,46 +497,104 @@
     return result;
   }
 
+  async function postJson(path, body) {
+    const response = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || `El servidor respondió ${response.status}.`);
+    return result;
+  }
+
+  async function startCenflRun() {
+    const config = readConfig();
+    const request = { config: configForLocalRun(config) };
+    request.config.dataset = config.dataset;
+    request.config.method = config.method;
+    request.config.policy = config.policy;
+    request.config.execution_mode = config.execution_mode;
+    if (dropToggle.checked) {
+      request.drop = {
+        worker: document.getElementById('drop-worker').value,
+        round: Number(document.getElementById('drop-round').value),
+        seconds: Number(document.getElementById('drop-seconds').value),
+      };
+      if (!Number.isInteger(request.drop.round) || !Number.isFinite(request.drop.seconds)) {
+        throw new Error('Configura una ronda y una duración válidas para la desconexión.');
+      }
+    }
+    const result = await postJson('/api/runs', request);
+    const reconnectNote = request.drop
+      ? ` Pausa efectiva entre rondas: ${Number(result.round_delay_effective).toFixed(2)} s para observar la reconexión.`
+      : '';
+    setRunMessage(`Ejecución ${result.run_id} iniciada. Las gráficas se actualizarán automáticamente.${reconnectNote}`, 'success');
+  }
+
+  const SEMI_FIELDS = ['dataset', 'method', 'policy', 'scheme', 'alpha', 'n_clients', 'rounds', 'min_clients',
+    'local_epochs', 'batch_size', 'lr', 'l2', 'seed', 'val_frac', 'test_frac', 'min_partition_size', 'min_js',
+    'round_timeout', 'connect_timeout', 'round_retries', 'retry_interval', 'round_delay', 'mu', 'server_momentum',
+    'server_lr', 'momentum_handoff', 'handoff_timeout', 'bandit_c', 'bandit_gamma', 'reward_beta', 'hash_dim'];
+
+  function semiNetwork(config) {
+    const degrade = document.getElementById('net-degrade-on').checked;
+    const fail = document.getElementById('net-fail-on').checked;
+    return {
+      heterogeneo: document.getElementById('net-hetero').checked,
+      bw_min: config.sim_bw_min,
+      bw_max: config.sim_bw_max,
+      degradar: degrade ? Number(document.getElementById('net-degrade-round').value) : null,
+      fallo_agregador: fail ? Number(document.getElementById('net-fail-round').value) : null,
+    };
+  }
+
+  async function startSemiRun() {
+    const config = readConfig();
+    if (config.execution_mode !== 'simulation') {
+      throw new Error('El modo «5 PCs físicas» se ejecuta por consola: usa la pestaña «Demo física» para observarlo.');
+    }
+    if (config.n_clients > 12) throw new Error('La simulación en una PC admite hasta 12 peers.');
+    const payload = {};
+    for (const name of SEMI_FIELDS) payload[name] = config[name];
+    const network = semiNetwork(config);
+    if (network.degradar !== null && !network.heterogeneo) {
+      throw new Error('Para degradar un peer activa la red heterogénea.');
+    }
+    if (network.fallo_agregador !== null && config.round_retries < 1) {
+      throw new Error('Para simular la caída del agregador sube «Reintentos» (sección 06) a 1 o más.');
+    }
+    const result = await postJson('/api/runs', { architecture: 'semi', config: payload, network });
+    setRunMessage(`Ejecución ${result.run_id} iniciada: cargando datos, repartiendo particiones y abriendo la malla segura…`, 'success');
+  }
+
+  async function startWatch() {
+    const name = document.getElementById('watch-run').value.trim();
+    if (!name) throw new Error('Escribe el run-name de la ejecución a observar.');
+    const result = await postJson('/api/watch', { run: name });
+    setRunMessage(`Observando results\\${result.run_id}. Arranca el orquestador con --run-name ${result.run_id} si aún no lo hiciste.`, 'success');
+  }
+
   async function startLocalRun() {
     if (!backendAvailable) {
       setRunMessage('Inicia el servidor local con «python -m dashboard.server».', 'error');
       return;
     }
-    if (liveRunStatus === 'running') {
-      setRunMessage('Ya hay una ejecución en curso.', 'error');
-      return;
-    }
     try {
-      if (!updatePreviewAndCheck()) {
-        throw new Error(validationMessage.textContent);
+      if (liveRunStatus === 'watching') {
+        await postJson('/api/watch/stop', {});
+        setRunMessage('Observación detenida.', 'success');
+        return;
       }
-      const config = readConfig();
-      const request = { config: configForLocalRun(config) };
-      request.config.dataset = config.dataset;
-      request.config.method = config.method;
-      request.config.policy = config.policy;
-      request.config.execution_mode = config.execution_mode;
-      if (dropToggle.checked) {
-        request.drop = {
-          worker: document.getElementById('drop-worker').value,
-          round: Number(document.getElementById('drop-round').value),
-          seconds: Number(document.getElementById('drop-seconds').value),
-        };
-        if (!Number.isInteger(request.drop.round) || !Number.isFinite(request.drop.seconds)) {
-          throw new Error('Configura una ronda y una duración válidas para la desconexión.');
-        }
+      if (liveRunStatus === 'running') throw new Error('Ya hay una ejecución en curso.');
+      if (runMode === 'watch') {
+        await startWatch();
+        renderRunStatus('watching');
+        return;
       }
-      const response = await fetch('/api/runs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(request),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || `El servidor respondió ${response.status}.`);
-      const reconnectNote = request.drop
-        ? ` Pausa efectiva entre rondas: ${Number(result.round_delay_effective).toFixed(2)} s para observar la reconexión.`
-        : '';
-      setRunMessage(`Ejecución ${result.run_id} iniciada. Las gráficas se actualizarán automáticamente.${reconnectNote}`, 'success');
+      if (!updatePreviewAndCheck()) throw new Error(validationMessage.textContent);
+      if (runMode === 'semi') await startSemiRun();
+      else await startCenflRun();
       renderRunStatus('running');
     } catch (error) {
       setRunMessage(error.message, 'error');
@@ -569,13 +617,17 @@
       completed: 'Completada',
       aborted: 'Abortada',
       failed: 'Error',
+      watching: 'Observando',
     };
     runStatusBadge.textContent = labels[status] || status;
-    runStatusBadge.classList.toggle('is-running', status === 'running');
+    runStatusBadge.classList.toggle('is-running', status === 'running' || status === 'watching');
     runStatusBadge.classList.toggle('is-completed', status === 'completed');
     runStatusBadge.classList.toggle('is-failed', status === 'failed' || status === 'aborted');
     startRunButton.disabled = !backendAvailable || status === 'running';
-    startRunButton.textContent = status === 'running' ? 'Ejecución en curso…' : 'Iniciar ejecución';
+    const labelsByMode = { semi: 'Iniciar simulación', watch: 'Observar ejecución', cenfl: 'Iniciar CenFL' };
+    startRunButton.textContent = status === 'running'
+      ? 'Ejecución en curso…'
+      : status === 'watching' ? 'Detener observación' : labelsByMode[runMode];
   }
 
   function percent(value) {
@@ -684,14 +736,19 @@
   }
 
   function renderCharts(metrics, clientsTotal) {
-    const rows = metrics.slice(-50);
-    const points = (field) => rows
-      .map((row) => ({ round: row.round, value: row[field] }))
+    const rows = metrics.slice(-60);
+    const points = (field, scale = 1) => rows
+      .map((row) => ({ round: row.round, value: Number.isFinite(row[field]) ? row[field] * scale : NaN }))
       .filter((point) => Number.isFinite(point.round));
-    drawChart(document.getElementById('chart-quality'), [
+    const quality = [
       { name: 'Accuracy', color: 'var(--accent)', values: points('test_accuracy') },
       { name: 'F1 macro', color: 'var(--violet)', values: points('test_f1_macro') },
-    ], { minimum: 0, maximum: 1, formatAxis: (value) => `${Math.round(value * 100)}%`, label: 'Accuracy y F1 macro por ronda' });
+    ];
+    if (rows.some((row) => Number.isFinite(row.test_auc_macro))) {
+      quality.push({ name: 'AUC', color: '#2f7d8c', values: points('test_auc_macro') });
+    }
+    drawChart(document.getElementById('chart-quality'), quality,
+      { minimum: 0, maximum: 1, formatAxis: (value) => `${Math.round(value * 100)}%`, label: 'Calidad por ronda' });
     const lossValues = points('test_loss');
     const lossMax = Math.max(0.1, ...lossValues.map((point) => point.value).filter(Number.isFinite)) * 1.1;
     drawChart(document.getElementById('chart-loss'), [
@@ -706,6 +763,25 @@
       formatAxis: (value) => String(Math.round(value)),
       label: 'Peers esperados y participantes por ronda',
     });
+    const durations = points('duration_s');
+    const durMax = Math.max(0.1, ...durations.map((p) => p.value).filter(Number.isFinite)) * 1.1;
+    drawChart(document.getElementById('chart-duration'), [
+      { name: 'Duración (s)', color: 'var(--violet)', values: durations },
+    ], { minimum: 0, maximum: durMax, formatAxis: (value) => value.toFixed(durMax < 1 ? 2 : 1), label: 'Duración de la ronda' });
+    drawChart(document.getElementById('chart-reward'), [
+      { name: 'Recompensa', color: 'var(--accent)', values: points('reward') },
+    ], { minimum: -1, maximum: 0, formatAxis: (value) => value.toFixed(2), label: 'Recompensa por ronda' });
+    const kb = 1 / 1000;
+    const bytes = [
+      { name: 'Updates', color: 'var(--violet)', values: points('bytes_update', kb) },
+      { name: 'Global', color: 'var(--accent)', values: points('bytes_global', kb) },
+    ];
+    if (rows.some((row) => (row.bytes_handoff || 0) > 0)) {
+      bytes.push({ name: 'Handoff', color: 'var(--coral)', values: points('bytes_handoff', kb) });
+    }
+    const allKb = bytes.flatMap((b) => b.values.map((p) => p.value)).filter(Number.isFinite);
+    drawChart(document.getElementById('chart-bytes'), bytes,
+      { minimum: 0, maximum: Math.max(1, ...allKb) * 1.1, formatAxis: (value) => value.toFixed(1), label: 'KB por ronda' });
   }
 
   const connectionLabels = {
@@ -766,6 +842,18 @@
     synced: 'Peer sincronizado',
     experiment_end: 'Experimento finalizado',
     experiment_aborted: 'Experimento abortado',
+    aggregator_selected: 'Agregador elegido',
+    aggregator_failed: 'El agregador no reportó',
+    round_retry: 'Reintento de ronda',
+    probe_done: 'Conectividad verificada',
+    peer_unreachable: 'Peer no alcanzable',
+    partition_sent: 'Partición enviada',
+    late_join: 'Peer tardío',
+    register_rejected: 'Registro rechazado',
+    send_failed: 'Envío fallido',
+    unexpected_message: 'Mensaje inesperado',
+    partial_start: 'Inicio parcial',
+    probe_timeout: 'Probe sin respuesta',
   };
 
   function renderEvents(events) {
@@ -804,6 +892,249 @@
     });
   }
 
+  // ------------------------------------------------------------------ semidescentralizado
+  function peerColorMap(ids) {
+    const map = {};
+    [...ids].sort().forEach((id, index) => { map[id] = PEER_COLORS[index % PEER_COLORS.length]; });
+    return map;
+  }
+
+  function shortId(id) {
+    if (!id) return '—';
+    const match = /^PEER_(\d+)$/.exec(id);
+    return match ? `P${match[1]}` : id.slice(0, 6);
+  }
+
+  function formatKb(bytes) {
+    if (!Number.isFinite(bytes)) return '—';
+    return bytes >= 1e6 ? `${(bytes / 1e6).toFixed(2)} MB` : `${(bytes / 1e3).toFixed(1)} KB`;
+  }
+
+  function renderTopology(data, colors) {
+    const container = document.getElementById('topology');
+    container.replaceChildren();
+    const run = data.run || {};
+    const peers = data.clients || [];
+    if (run.architecture !== 'semi' || peers.length === 0) {
+      document.getElementById('topology-caption').textContent =
+        'Orquestador (control) y peers (datos); el agregador cambia cada ronda';
+      const empty = document.createElement('p');
+      empty.className = 'chart-empty';
+      empty.textContent = run.architecture === 'cenfl'
+        ? 'El CenFL original tiene un coordinador fijo: no hay agregador rotativo.'
+        : 'La topología aparecerá cuando los peers se registren.';
+      container.append(empty);
+      return;
+    }
+    const metrics = data.metrics || [];
+    const last = metrics[metrics.length - 1] || {};
+    const aggregator = run.current_aggregator || last.aggregator;
+    const width = Math.max(container.clientWidth, 300);
+    const height = 272;
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', `Topología: agregador ${aggregator || 'sin elegir'}`);
+    const defs = appendSvg(svg, 'defs');
+    for (const [id, color] of [['arrow-update', 'var(--accent)'], ['arrow-handoff', 'var(--coral)']]) {
+      const marker = appendSvg(defs, 'marker', { id, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse' });
+      appendSvg(marker, 'path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: color });
+    }
+    const orch = { x: width / 2, y: 30 };
+    const cx = width / 2;
+    const cy = 104;
+    const rx = Math.min(width / 2 - 48, 250);
+    const ry = 104;
+    const pos = {};
+    peers.forEach((peer, index) => {
+      // arco inferior (en U) bajo el orquestador, espaciado uniforme
+      const angle = Math.PI + (Math.PI * (index + 0.5)) / peers.length;
+      pos[peer.id] = { x: cx + rx * Math.cos(angle), y: cy - ry * Math.sin(angle) };
+    });
+    const radius = 19;
+    const toward = (from, to, gap) => {
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const d = Math.hypot(dx, dy) || 1;
+      return { x: to.x - (dx / d) * gap, y: to.y - (dy / d) * gap, sx: from.x + (dx / d) * gap, sy: from.y + (dy / d) * gap };
+    };
+    peers.forEach((peer) => {
+      const p = pos[peer.id];
+      appendSvg(svg, 'line', { x1: orch.x, y1: orch.y + 14, x2: p.x, y2: p.y - radius, class: 'topo-control' });
+    });
+    if (aggregator && pos[aggregator]) {
+      peers.forEach((peer) => {
+        if (peer.id === aggregator) return;
+        const t = toward(pos[peer.id], pos[aggregator], radius + 3);
+        const missing = peer.last_round_status && !['ok', '—'].includes(peer.last_round_status);
+        appendSvg(svg, 'line', { x1: t.sx, y1: t.sy, x2: t.x, y2: t.y, class: `topo-update${missing ? ' is-missing' : ''}`, 'marker-end': 'url(#arrow-update)' });
+      });
+    }
+    // traspaso del momento (FedAvgM): en curso (holder -> agregador elegido) o el de la ultima ronda
+    const holder = peers.find((peer) => peer.is_holder);
+    let handoff = null;
+    if (holder && aggregator && holder.id !== aggregator) handoff = [holder.id, aggregator];
+    else if (last.handoff === 'received' && last.state_holder && last.state_holder !== last.aggregator) {
+      handoff = [last.state_holder, last.aggregator];
+    }
+    if (run.method === 'fedavgm' && handoff && pos[handoff[0]] && pos[handoff[1]]) {
+      const a = pos[handoff[0]];
+      const b = pos[handoff[1]];
+      // por dentro de la U (zona libre entre el orquestador y los peers)
+      const mx = (a.x + b.x) / 2;
+      const top = Math.min(a.y, b.y);
+      const ctrl = { x: mx, y: Math.max(orch.y + 40, top - 70) };
+      const sa = toward(ctrl, a, radius + 2);
+      const sb = toward(ctrl, b, radius + 4);
+      appendSvg(svg, 'path', { d: `M ${sa.x} ${sa.y} Q ${ctrl.x} ${ctrl.y} ${sb.x} ${sb.y}`, class: 'topo-handoff', 'marker-end': 'url(#arrow-handoff)' });
+      appendSvg(svg, 'text', { x: mx, y: (ctrl.y + top) / 2 - 2, 'text-anchor': 'middle', class: 'topo-sub topo-handoff-label' },
+        `momento ${shortId(handoff[0])} → ${shortId(handoff[1])}`);
+    }
+    appendSvg(svg, 'rect', { x: orch.x - 52, y: orch.y - 14, width: 104, height: 28, rx: 6, class: 'topo-node is-orchestrator' });
+    appendSvg(svg, 'text', { x: orch.x, y: orch.y + 4, 'text-anchor': 'middle', class: 'topo-label is-light' }, 'Orquestador');
+    peers.forEach((peer) => {
+      const p = pos[peer.id];
+      const classes = ['topo-node'];
+      if (peer.id === aggregator) classes.push('is-aggregator');
+      if (peer.connection === 'disconnected' || peer.unreachable) classes.push('is-down');
+      if (peer.degraded) classes.push('is-degraded');
+      const circle = appendSvg(svg, 'circle', { cx: p.x, cy: p.y, r: radius, class: classes.join(' ') });
+      if (peer.id !== aggregator) circle.setAttribute('style', `stroke:${colors[peer.id]}`);
+      appendSvg(svg, 'text', { x: p.x, y: p.y + 3.5, 'text-anchor': 'middle', class: `topo-label${peer.id === aggregator ? ' is-light' : ''}` }, shortId(peer.id));
+      const sub = [];
+      if (Number.isFinite(peer.bw_mbps)) sub.push(`${peer.bw_mbps.toFixed(peer.bw_mbps < 10 ? 1 : 0)} Mbps`);
+      else if (Number.isFinite(peer.rtt_ms)) sub.push(`RTT ${peer.rtt_ms.toFixed(1)} ms`);
+      if (peer.degraded) sub.push('÷40');
+      if (peer.unreachable) sub.push('no alcanzable');
+      appendSvg(svg, 'text', { x: p.x, y: p.y + radius + 12, 'text-anchor': 'middle', class: 'topo-sub' }, sub.join(' · '));
+      if (peer.id === aggregator) {
+        appendSvg(svg, 'text', { x: p.x, y: p.y + radius + 22, 'text-anchor': 'middle', class: 'topo-sub topo-agg-label' }, 'AGREGADOR');
+      }
+    });
+    container.append(svg);
+    const legend = document.createElement('div');
+    legend.className = 'topo-legend';
+    legend.innerHTML = '<span><i></i>update → agregador</span><span><i class="is-control"></i>control (round_plan)</span>'
+      + (run.method === 'fedavgm' ? '<span><i class="is-handoff"></i>traspaso del momento</span>' : '');
+    container.append(legend);
+    document.getElementById('topology-caption').textContent = aggregator
+      ? `Ronda ${run.current_round || '—'}: ${aggregator} agrega · ${POLICY_NAMES[run.policy] || run.policy}`
+      : 'Orquestador (control) y peers (datos); el agregador cambia cada ronda';
+  }
+
+  function renderTimeline(data, colors) {
+    const container = document.getElementById('aggregator-timeline');
+    const legend = document.getElementById('timeline-legend');
+    container.replaceChildren();
+    legend.replaceChildren();
+    const run = data.run || {};
+    const metrics = (data.metrics || []).filter((row) => row.aggregator);
+    if (run.architecture !== 'semi' || (metrics.length === 0 && !run.current_aggregator)) {
+      const empty = document.createElement('p');
+      empty.className = 'empty-state';
+      empty.textContent = run.architecture === 'cenfl'
+        ? 'Solo aplica al semidescentralizado.'
+        : 'Cada ronda aparecerá con el color de su agregador.';
+      container.append(empty);
+      document.getElementById('timeline-label').textContent = '—';
+      return;
+    }
+    const counts = {};
+    metrics.forEach((row) => {
+      counts[row.aggregator] = (counts[row.aggregator] || 0) + 1;
+      const cell = document.createElement('span');
+      const failed = row.aggregated !== 1;
+      cell.className = `timeline-cell${failed ? ' is-failed' : ''}`;
+      cell.style.background = colors[row.aggregator] || 'var(--muted)';
+      cell.innerHTML = `${failed ? '✕' : row.round}<small>${shortId(row.aggregator)}</small>`;
+      const parts = [`Ronda ${row.round}: ${row.aggregator}`];
+      if (failed) parts.push(`falló (${row.failed_reason || 'sin reporte'})`);
+      if (Number.isFinite(row.duration_s)) parts.push(`${row.duration_s.toFixed(2)} s`);
+      if (Number.isFinite(row.reward)) parts.push(`r = ${row.reward.toFixed(3)}`);
+      if (row.handoff) parts.push(`handoff: ${row.handoff}`);
+      cell.title = parts.join(' · ');
+      if (row.handoff === 'received' || row.handoff === 'lost' || row.handoff === 'lost_no_model') {
+        const dot = document.createElement('i');
+        dot.className = `handoff-dot${row.handoff === 'received' ? '' : ' is-lost'}`;
+        cell.append(dot);
+      }
+      container.append(cell);
+    });
+    const lastRound = metrics.length ? metrics[metrics.length - 1].round : 0;
+    if (run.status === 'running' && run.current_aggregator && (run.current_round || 0) > lastRound) {
+      const cell = document.createElement('span');
+      cell.className = 'timeline-cell is-current';
+      cell.style.background = colors[run.current_aggregator] || 'var(--muted)';
+      cell.style.opacity = '0.55';
+      cell.innerHTML = `${run.current_round}<small>${shortId(run.current_aggregator)}</small>`;
+      cell.title = `Ronda ${run.current_round} en curso: agrega ${run.current_aggregator}`;
+      container.append(cell);
+    }
+    Object.keys(colors).sort().forEach((id) => {
+      const item = document.createElement('span');
+      const swatch = document.createElement('i');
+      swatch.style.background = colors[id];
+      item.append(swatch, document.createTextNode(`${id} · ${counts[id] || 0}`));
+      legend.append(item);
+    });
+    if (run.method === 'fedavgm') {
+      const item = document.createElement('span');
+      item.innerHTML = '<i style="background:var(--coral);border-radius:50%"></i>momento recibido';
+      legend.append(item);
+    }
+    const changes = data.comm ? data.comm.aggregator_changes : 0;
+    document.getElementById('timeline-label').textContent = `${metrics.length} rondas · ${changes} cambios`;
+  }
+
+  const peerStatusLabels = {
+    awaiting: 'esperando', connected: 'conectado', ready: 'listo', reconnected: 'reconectado', disconnected: 'desconectado',
+  };
+
+  function renderPeerTable(data, colors) {
+    const container = document.getElementById('live-clients');
+    container.replaceChildren();
+    const run = data.run || {};
+    const peers = data.clients || [];
+    document.getElementById('client-count-label').textContent = `${peers.length} ${peers.length === 1 ? 'peer' : 'peers'}`;
+    if (peers.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'empty-state';
+      empty.textContent = 'Los peers aparecerán al registrarse ante el orquestador.';
+      container.append(empty);
+      return;
+    }
+    const bandit = run.policy === 'bandit';
+    const table = document.createElement('table');
+    table.className = 'peer-table';
+    const showBw = peers.some((peer) => Number.isFinite(peer.bw_mbps));
+    const head = ['Peer', 'Estado', showBw ? 'Mbps' : 'RTT ms', 'Agregó'].concat(bandit ? ['r̄', 'N', 'UCB'] : ['Última ronda']);
+    table.innerHTML = `<thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead>`;
+    const body = document.createElement('tbody');
+    peers.forEach((peer) => {
+      const tr = document.createElement('tr');
+      if (peer.is_aggregator) tr.className = 'is-aggregator';
+      const tags = [];
+      if (peer.is_aggregator) tags.push('<span class="peer-tag is-agg">agrega</span>');
+      if (peer.is_holder && run.method === 'fedavgm') tags.push('<span class="peer-tag is-holder">momento</span>');
+      if (peer.degraded) tags.push('<span class="peer-tag is-bad">degradado</span>');
+      if (peer.unreachable) tags.push('<span class="peer-tag is-bad">no alcanzable</span>');
+      const num = (v, d = 3) => (Number.isFinite(v) ? v.toFixed(d) : '—');
+      const cells = [
+        `<span class="peer-swatch" style="background:${colors[peer.id]}"></span>${peer.id}${tags.join('')}`,
+        peerStatusLabels[peer.connection] || peer.connection,
+        showBw ? (Number.isFinite(peer.bw_mbps) ? peer.bw_mbps.toFixed(1) : '—')
+          : (Number.isFinite(peer.rtt_ms) ? peer.rtt_ms.toFixed(1) : '—'),
+        String(peer.times_aggregator || 0),
+      ].concat(bandit
+        ? [num(peer.mean_reward), num(peer.n_eff, 2), num(peer.ucb)]
+        : [peer.last_round == null ? '—' : `R${peer.last_round} · ${peer.last_round_status}`]);
+      tr.innerHTML = cells.map((c) => `<td>${c}</td>`).join('');
+      body.append(tr);
+    });
+    table.append(body);
+    container.append(table);
+  }
+
   function renderLiveState(data) {
     const run = data.run || {};
     renderRunStatus(run.status || 'idle');
@@ -811,24 +1142,164 @@
     const latest = metrics[metrics.length - 1] || {};
     const currentRound = run.current_round || 0;
     const total = run.rounds_total || 0;
-    document.getElementById('live-round').textContent = total ? `${currentRound}/${total}` : '—';
-    document.getElementById('live-progress').textContent =
-      run.status === 'running'
-        ? `${run.rounds_completed || 0} rondas agregadas · ${run.rounds_attempted || 0} intentos`
-        : run.status === 'idle'
-          ? 'Esperando ejecución'
-          : `${run.rounds_completed || 0} rondas agregadas`;
+    const semi = run.architecture === 'semi';
+    const failed = (run.rounds_attempted || 0) - (run.rounds_completed || 0);
+    document.getElementById('live-round').textContent = total
+      ? `${run.rounds_completed || 0}/${total}` : (run.id ? String(run.rounds_completed || 0) : '—');
+    document.getElementById('live-progress').textContent = run.status === 'idle'
+      ? 'Esperando ejecución'
+      : `agregadas · intento ${currentRound}${failed > 0 ? ` · ${failed} fallida${failed > 1 ? 's' : ''}` : ''}`;
     document.getElementById('live-accuracy').textContent = percent(latest.test_accuracy);
+    document.getElementById('live-auc').textContent = Number.isFinite(latest.test_auc_macro)
+      ? `AUC ${latest.test_auc_macro.toFixed(3)}` : 'Modelo global';
     document.getElementById('live-f1').textContent = percent(latest.test_f1_macro);
-    document.getElementById('live-connected').textContent = run.id ? `${run.active_clients || 0}/${run.clients_total || 0}` : '—';
-    document.getElementById('live-client-summary').textContent = run.id ? 'Conexiones actuales' : 'Sin peers registrados';
-    renderCharts(metrics, run.clients_total || 0);
-    renderClients(data.clients || []);
+    document.getElementById('live-method').textContent = run.id
+      ? `${DATASET_NAMES[run.dataset] || run.dataset} · ${METHOD_NAMES[run.method] || run.method}` : 'Modelo global';
+    document.getElementById('live-aggregator').textContent = semi ? (run.current_aggregator || latest.aggregator || '—') : (run.id ? 'fijo' : '—');
+    document.getElementById('live-policy').textContent = semi
+      ? `${POLICY_NAMES[run.policy] || run.policy}${data.comm ? ` · ${data.comm.aggregator_changes} cambios` : ''}`
+      : (run.id ? 'CenFL: coordinador central' : 'Política');
+    if (semi && data.comm) {
+      document.getElementById('live-bytes').textContent = formatKb(data.comm.bytes_data);
+      document.getElementById('live-bytes-detail').textContent =
+        `handoff ${formatKb(data.comm.bytes_handoff)} · control ${formatKb(data.comm.bytes_control)}`;
+    } else {
+      document.getElementById('live-bytes').textContent = '—';
+      document.getElementById('live-bytes-detail').textContent = 'Updates + global + handoff';
+    }
+    const peers = data.clients || [];
+    document.getElementById('live-connected').textContent = run.id ? `${run.active_clients || 0}/${run.clients_total || peers.length || 0}` : '—';
+    const unreachable = peers.filter((peer) => peer.unreachable).length;
+    document.getElementById('live-client-summary').textContent = !run.id
+      ? 'Sin peers registrados'
+      : unreachable ? `${unreachable} no alcanzable(s) por todos` : 'Conexiones actuales';
+    const colors = peerColorMap(peers.map((peer) => peer.id));
+    renderTopology(data, colors);
+    renderTimeline(data, colors);
+    renderCharts(metrics, run.clients_total || peers.length || 0);
+    document.querySelector('.live-detail-grid').classList.toggle('is-semi', semi);
+    document.querySelector('.semi-grid').hidden = run.architecture === 'cenfl';
+    if (semi) renderPeerTable(data, colors);
+    else renderClients(peers);
     renderEvents(data.events || []);
     document.getElementById('live-data-error').textContent = data.data_error || '';
+    const where = `phase2_hardware_semifl\\results\\${run.id}`;
     if (run.error) setRunMessage(run.error, 'error');
-    else if (run.status === 'completed') setRunMessage(`Ejecución ${run.id} finalizada. Resultados guardados en phase2_hardware_semifl\\results\\${run.id}.`, 'success');
-    else if (run.status === 'aborted') setRunMessage(`Ejecución abortada: ${run.summary?.aborted || 'se agotaron los reintentos.'}`, 'error');
+    else if (run.status === 'running' && metrics.length === 0 && semi) {
+      setRunMessage('Preparando: carga del dataset, particiones, malla segura y verificación de conectividad…', 'success');
+    } else if ((run.status === 'running' || run.status === 'watching') && semi) {
+      const who = run.current_aggregator ? `, agrega ${run.current_aggregator}` : '';
+      setRunMessage(`En curso: ronda ${currentRound}${who}. ${run.mode === 'watch' ? 'Observando ' + where + '.' : ''}`, 'success');
+    } else if (run.status === 'completed') {
+      const summary = run.summary || {};
+      const acc = Number.isFinite(summary.final_test_accuracy) ? ` · accuracy ${(summary.final_test_accuracy * 100).toFixed(1)}%` : '';
+      setRunMessage(`Ejecución ${run.id} finalizada: ${run.rounds_completed || 0} rondas${acc}. Resultados en ${where}.`, 'success');
+    } else if (run.status === 'aborted') setRunMessage(`Ejecución abortada: ${run.summary?.aborted || 'se agotaron los reintentos.'}`, 'error');
+  }
+
+  // ------------------------------------------------------------------ modos, presets y comandos
+  function setRunMode(mode) {
+    runMode = mode;
+    document.querySelectorAll('.run-mode-tab').forEach((tab) => {
+      const active = tab.dataset.runMode === mode;
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', String(active));
+    });
+    document.querySelectorAll('.run-mode-panel').forEach((panel) => {
+      panel.hidden = panel.dataset.runPanel !== mode;
+    });
+    if (mode === 'watch') refreshWatchList();
+    renderRunStatus(liveRunStatus);
+    updateRunPanel();
+  }
+
+  function updateRunPanel() {
+    const config = readConfig();
+    const chips = document.getElementById('run-config-chips');
+    if (chips) {
+      const items = [
+        [DATASET_NAMES[config.dataset], false],
+        [config.scheme === 'iid' ? 'IID' : `Dirichlet α ${config.alpha}`, false],
+        [METHOD_NAMES[config.method] + (config.method === 'fedprox' ? ` μ ${config.mu}` : config.method === 'fedavgm' ? ` β ${config.server_momentum} · ${config.momentum_handoff}` : ''), true],
+        [POLICY_NAMES[config.policy], true],
+        [`${config.n_clients} peers × ${config.rounds} rondas`, false],
+        [`lr ${config.lr}`, false],
+      ];
+      chips.innerHTML = items.map(([text, accent]) => `<span class="run-chip${accent ? ' is-accent' : ''}">${text}</span>`).join('');
+    }
+    document.getElementById('net-degrade-round').disabled = !document.getElementById('net-degrade-on').checked;
+    document.getElementById('net-fail-round').disabled = !document.getElementById('net-fail-on').checked;
+    const ip = document.getElementById('watch-ip').value.trim() || '<IP_BRYAN>';
+    const runName = document.getElementById('watch-run').value.trim() || 'demo_revision';
+    const extra = [];
+    if (config.scheme === 'noniid') extra.push(`--scheme noniid --alpha ${config.alpha} --min-js 0`);
+    if (config.lr !== 0.1) extra.push(`--lr ${config.lr}`);
+    if (config.method === 'fedprox') extra.push(`--mu ${config.mu}`);
+    if (config.method === 'fedavgm') extra.push(`--server-momentum ${config.server_momentum} --momentum-handoff ${config.momentum_handoff}`);
+    const dsFlags = config.dataset === 'agnews' ? ` --dataset agnews --hash-dim ${config.hash_dim}` : ` --dataset ${config.dataset}`;
+    document.getElementById('cmd-orq').textContent =
+      `python -m master_edge.run_orquestador --n-clients 5${dsFlags} --method ${config.method} --policy ${config.policy}`
+      + ` --rounds ${config.rounds} --round-timeout ${Math.max(config.round_timeout, 30)} ${extra.join(' ')} --run-name ${runName}`.replace(/\s+/g, ' ');
+    document.getElementById('cmd-peer-host').textContent =
+      `python -m worker_node.run_peer --id BRYAN --master ${ip} --listen 8081 --advertise ${ip}${dsFlags}`;
+    document.getElementById('cmd-peer').textContent = `python -m worker_node.run_peer --id <TU_ID> --master ${ip}${dsFlags}`;
+  }
+
+  async function refreshWatchList() {
+    if (!backendAvailable) return;
+    try {
+      const response = await fetch('/api/results', { cache: 'no-store' });
+      const { results } = await response.json();
+      const list = document.getElementById('watch-options');
+      list.replaceChildren();
+      results.forEach((item) => {
+        const option = document.createElement('option');
+        option.value = item.run;
+        option.label = `${item.dataset} · ${item.method} · ${item.policy || 'fija'}${item.finished ? ' · terminada' : ' · en curso'}`;
+        list.append(option);
+      });
+      document.getElementById('watch-list-hint').textContent = results.length
+        ? `${results.length} ejecuciones en results/. Escribe un run-name nuevo para esperar una demo que aún no arrancó.`
+        : 'Aún no hay ejecuciones en results/. Escribe el run-name que usará el orquestador.';
+    } catch (error) {
+      document.getElementById('watch-list-hint').textContent = `No se pudo listar results/: ${error.message}`;
+    }
+  }
+
+  const PRESETS = {
+    agente: {
+      form: { execution_mode: 'simulation', dataset: 'bank', method: 'fedavg', policy: 'bandit', scheme: 'iid',
+        n_clients: 5, rounds: 25, lr: 0.1, round_timeout: 8, round_retries: 2, retry_interval: 0.5, round_delay: 0.3,
+        sim_bw_min: 0.1, sim_bw_max: 10, bandit_c: 0.05, bandit_gamma: 0.95, reward_beta: 0.1 },
+      net: { hetero: true, degrade: 12, fail: 6 },
+      message: 'Preset: el agente D-UCB aprende qué peer conviene; en la ronda 6 cae el agregador y desde la 12 se degrada el más rápido.',
+    },
+    handoff: {
+      form: { execution_mode: 'simulation', dataset: 'diabetes', method: 'fedavgm', momentum_handoff: 'transfer',
+        server_momentum: 0.9, policy: 'rr', scheme: 'noniid', alpha: 0.5, min_js: 0, n_clients: 5, rounds: 15, lr: 0.1,
+        round_timeout: 10, round_retries: 1, round_delay: 0.3, sim_bw_min: 0.1, sim_bw_max: 10 },
+      net: { hetero: true, degrade: null, fail: null },
+      message: 'Preset: FedAvgM con Round-Robin. En cada cambio de agregador el anterior le pasa el momento (flecha naranja).',
+    },
+    noniid: {
+      form: { execution_mode: 'simulation', dataset: 'agnews', method: 'fedavgm', momentum_handoff: 'transfer',
+        server_momentum: 0.9, policy: 'bandit', scheme: 'noniid', alpha: 0.1, min_js: 0, n_clients: 5, rounds: 20, lr: 1,
+        hash_dim: 2048, round_timeout: 20, round_retries: 1, round_delay: 0, sim_bw_min: 3, sim_bw_max: 300 },
+      net: { hetero: true, degrade: null, fail: null },
+      message: 'Preset: AG News con α = 0.1. FedAvgM llega a F1 ≈ 0.6 donde FedAvg se queda en ≈ 0.43 (ver la grilla).',
+    },
+  };
+
+  function applyPreset(name) {
+    const preset = PRESETS[name];
+    loadFields(preset.form);
+    document.getElementById('net-hetero').checked = preset.net.hetero;
+    document.getElementById('net-degrade-on').checked = preset.net.degrade !== null;
+    if (preset.net.degrade !== null) document.getElementById('net-degrade-round').value = preset.net.degrade;
+    document.getElementById('net-fail-on').checked = preset.net.fail !== null;
+    if (preset.net.fail !== null) document.getElementById('net-fail-round').value = preset.net.fail;
+    persistAndRender();
+    setRunMessage(preset.message, 'success');
   }
 
   let pollScheduled = false;
@@ -855,6 +1326,13 @@
 
   form.addEventListener('input', persistAndRender);
   form.addEventListener('change', (event) => {
+    if (event.target.name === 'dataset' && LR_RECOMENDADO[event.target.value] !== undefined) {
+      setField('lr', LR_RECOMENDADO[event.target.value]);
+      if (event.target.value === 'agnews' && Number(form.elements.sim_bw_max.value) <= 10) {
+        setField('sim_bw_min', 3);
+        setField('sim_bw_max', 300);
+      }
+    }
     if (event.target.name === 'execution_mode') {
       const presets = event.target.value === 'physical'
         ? { n_clients: 5, rounds: 30 }
@@ -875,6 +1353,16 @@
   document.getElementById('import-button').addEventListener('click', () => importInput.click());
   document.getElementById('prepare-cenfl-button').addEventListener('click', prepareCenflPreset);
   startRunButton.addEventListener('click', startLocalRun);
+  document.querySelectorAll('.run-mode-tab').forEach((tab) => {
+    tab.addEventListener('click', () => setRunMode(tab.dataset.runMode));
+  });
+  document.querySelectorAll('[data-preset]').forEach((button) => {
+    button.addEventListener('click', () => applyPreset(button.dataset.preset));
+  });
+  ['net-hetero', 'net-degrade-on', 'net-fail-on', 'watch-ip', 'watch-run'].forEach((id) => {
+    document.getElementById(id).addEventListener('input', updateRunPanel);
+    document.getElementById(id).addEventListener('change', updateRunPanel);
+  });
   dropToggle.addEventListener('change', updateDropControls);
   importInput.addEventListener('change', (event) => {
     const [file] = event.target.files;
@@ -884,5 +1372,6 @@
   loadSavedConfig();
   updatePreview();
   updateDropControls();
+  setRunMode('semi');
   pollLiveState();
 })();

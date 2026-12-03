@@ -25,7 +25,9 @@ def ruta_resultados(cfg):
 
 def preparar_particion(cfg, ds, results_dir):
     """Carga la particion guardada para (esquema, alpha, seed, n) o la genera y la guarda."""
-    nombre = (f"{cfg.scheme}_n{cfg.n_clients}_seed{cfg.seed}"
+    ds_nombre = getattr(cfg, "dataset", "adult")
+    prefijo = "" if ds_nombre == "adult" else f"{ds_nombre}_" + (f"r{cfg.max_rows}_" if ds_nombre == "agnews" else "")
+    nombre = (prefijo + f"{cfg.scheme}_n{cfg.n_clients}_seed{cfg.seed}"
               + (f"_alpha{cfg.alpha}" if cfg.scheme == "noniid" else "") + ".json")
     ruta = os.path.join(results_dir, "partitions", nombre)
     if os.path.exists(ruta):
@@ -36,7 +38,7 @@ def preparar_particion(cfg, ds, results_dir):
         log.info("particion cargada de %s", ruta)
         return m, ruta
     m = particion.generar_particion(cfg.scheme, ds.y, cfg.n_clients, alpha=cfg.alpha, seed=cfg.seed,
-                                    min_size=cfg.min_partition_size, class_names=data.CLASES,
+                                    min_size=cfg.min_partition_size, class_names=getattr(ds, "clases", data.CLASES),
                                     pool=ds.train_idx, min_js=cfg.min_js if cfg.scheme == "noniid" else 0.0)
     particion.guardar_manifiesto(m, ruta)
     log.info("particion generada (intentos=%s) y guardada en %s", m["intentos"], ruta)

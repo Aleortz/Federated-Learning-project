@@ -132,7 +132,13 @@ Los logs de cada peer quedan en `results/peer_logs/<ID>.log` de su PC.
 | `no puedo escuchar en el puerto` | El puerto ya está en uso (en la PC de Bryan el peer va en `--listen 8081`) |
 | `aggregator_failed` en todas las rondas | Los peers no llegan al agregador. Revisar el probe. |
 
-## 4. Qué falta (fuera de la comunicación)
+## 4. Métodos de agregación y datasets
 
-- Métodos: solo **FedAvg**. FedProx (término proximal en el entrenamiento local) y FedAvgM (momento en el agregador, con `state_handoff` al cambiar de agregador) son de la parte de agregación.
-- Datasets: solo **Adult**. Bank, Diabetes y AG News son de la parte de datos. El transporte ya trocea modelos grandes como AG News.
+Ya están implementados FedProx y FedAvgM (con `state_handoff` al cambiar de agregador), los datasets Bank Marketing, Diabetes 012 y AG News, el modelo softmax, la métrica AUC, la línea base de aprendizaje tradicional y la grilla de experimentos. Cómo usarlos y cómo leer los resultados: **`METODOS_Y_DATASETS.md`**.
+
+Ejemplo en las 5 PCs: todos con el mismo `--dataset`.
+
+```
+python -m master_edge.run_orquestador --n-clients 5 --dataset bank --method fedavgm --policy bandit --rounds 30
+python -m worker_node.run_peer --id ERICK --master <IP_BRYAN> --dataset bank
+```

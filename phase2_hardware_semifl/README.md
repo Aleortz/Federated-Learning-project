@@ -2,7 +2,7 @@
 
 Regresión logística federada sobre **Adult (UCI Census Income)**, agregación **FedAvg**, experimentos **IID** y **non-IID**, tolerancia a desconexiones y reconexión. Todo viaja por el canal seguro ya existente (`COMUNICACION.md`).
 
-Para configurar el diseño propuesto y monitorear simulaciones del CenFL actual en tiempo real, consulta el [panel de diseño](dashboard/README.md). El JSON exportado documenta la propuesta; los nuevos métodos, datasets y políticas semidescentralizados aún no son ejecutables.
+Para configurar el diseño propuesto y monitorear simulaciones del CenFL actual en tiempo real, consulta el [panel de diseño](dashboard/README.md). El JSON exportado documenta la propuesta. El FL semidescentralizado está en `GUIA_SEMI.md`, y los métodos de agregación, los datasets nuevos y los experimentos, en `METODOS_Y_DATASETS.md`.
 
 > **Estado honesto.** Todo lo de este documento se ejecutó y verificó **en una sola computadora** (master y workers como hilos o procesos locales sobre `127.0.0.1`). **No se ha probado todavía entre cinco computadoras físicas ni con la tarjeta de red desactivada de verdad**: eso lo debe hacer el equipo siguiendo las secciones 5 y 7.
 

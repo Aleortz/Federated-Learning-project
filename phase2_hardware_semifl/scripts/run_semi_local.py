@@ -8,6 +8,8 @@ demuestra la comunicacion entre computadoras fisicas.
     python -m scripts.run_semi_local --policy rr --scheme noniid --alpha 0.3
     python -m scripts.run_semi_local --policy bandit --heterogeneo --degradar 10
     python -m scripts.run_semi_local --policy bandit --fallo-agregador 5
+    python -m scripts.run_semi_local --dataset bank --method fedprox --mu 0.01 --scheme noniid --alpha 0.1
+    python -m scripts.run_semi_local --dataset diabetes --method fedavgm --policy rr --heterogeneo
 
 --heterogeneo   cada peer recibe un ancho de banda simulado (0.1-10 Mbps, log-uniforme, con semilla).
                 Rango bajo a proposito: el modelo de Adult ocupa ~0.6 KB por mensaje y con enlaces
@@ -24,19 +26,21 @@ import threading
 
 import numpy as np
 
-from common import config, data, fl_config, reporting
+from common import config, data, datasets, fl_config, reporting
 from common.simulacion import claves_temporales, puerto_libre
 from master_edge.run_orquestador import ejecutar_orquestador
 from worker_node.peer import Peer, fallo_una_vez
 
 
-def simular_semi(cfg, csv=data.ADULT_CSV, heterogeneo=False, degradar=None, fallo_agregador=None,
-                 graficos=True, dataset=None):
+def simular_semi(cfg, csv=None, heterogeneo=False, degradar=None, fallo_agregador=None,
+                 graficos=True, dataset=None, bw_rango=(0.1, 10.0)):
     """Devuelve (resumen, directorio_de_resultados, anchos_de_banda)."""
     ids = [f"PEER_{i + 1}" for i in range(cfg.n_clients)]
-    ds = dataset or data.cargar(csv, cfg.val_frac, cfg.test_frac, cfg.seed)
+    ds = dataset or datasets.cargar(cfg.dataset, csv, cfg.val_frac, cfg.test_frac, cfg.seed, cfg.hash_dim,
+                                    cfg.max_rows)
     rng = np.random.default_rng(cfg.seed)
-    bw = ({p: float(np.exp(rng.uniform(np.log(0.1), np.log(10.0)))) for p in ids} if heterogeneo else {})
+    lo, hi = bw_rango                        # Mbps; con modelos grandes (AG News) conviene escalarlo
+    bw = ({p: float(np.exp(rng.uniform(np.log(lo), np.log(hi)))) for p in ids} if heterogeneo else {})
     rapido = max(bw, key=bw.get) if bw else None
     fallo = fallo_una_vez(fallo_agregador) if fallo_agregador else None
     peers, hilos, handlers = [], [], []
@@ -65,7 +69,7 @@ def simular_semi(cfg, csv=data.ADULT_CSV, heterogeneo=False, degradar=None, fall
 
         try:
             resumen, out = ejecutar_orquestador(cfg, keydir, port, csv, tras_arrancar=lanzar, graficos=graficos,
-                                                bind_host="127.0.0.1")
+                                                bind_host="127.0.0.1", dataset=ds)
             return resumen, out, bw
         finally:
             for p in peers:
@@ -80,13 +84,15 @@ def simular_semi(cfg, csv=data.ADULT_CSV, heterogeneo=False, degradar=None, fall
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     fl_config.agregar_argumentos(ap)
-    ap.add_argument("--csv", default=data.ADULT_CSV)
+    ap.add_argument("--csv", default=None)
     ap.add_argument("--heterogeneo", action="store_true")
     ap.add_argument("--degradar", type=int, default=None)
     ap.add_argument("--fallo-agregador", type=int, default=None)
     ap.add_argument("--no-plots", action="store_true")
     args = ap.parse_args(argv)
-    extra = {} if args.run_name else {"run_name": f"semi_{args.policy or 'rr'}"}
+    sufijo = "_".join(x for x in (args.dataset if args.dataset not in (None, "adult") else "",
+                                   args.method if args.method not in (None, "fedavg") else "") if x)
+    extra = {} if args.run_name else {"run_name": f"semi_{sufijo + '_' if sufijo else ''}{args.policy or 'rr'}"}
     try:
         cfg = fl_config.desde_args(args, **extra)
     except ValueError as e:
@@ -96,7 +102,8 @@ def main(argv=None):
     if bw:
         print("ancho de banda simulado (Mbps): " + ", ".join(f"{k}={v:.1f}" for k, v in bw.items()))
     print(f"\nResultados en {out}")
-    for k in ("rounds_completed", "rounds_failed", "final_test_accuracy", "final_test_f1_macro",
+    for k in ("dataset", "method", "rounds_completed", "rounds_failed", "final_test_accuracy", "final_test_f1_macro",
+              "final_test_auc_macro", "handoffs", "bytes_handoff_total",
               "aggregator_counts", "aggregator_changes", "bytes_data_total", "bytes_control_total",
               "total_time_s", "aborted"):
         print(f"  {k}: {resumen[k]}")

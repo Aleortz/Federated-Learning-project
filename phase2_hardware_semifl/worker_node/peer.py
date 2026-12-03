@@ -9,13 +9,22 @@ Plano de control (con el orquestador, ID "MASTER"):
   orq  -> peer  probe         {targets: [{id, host, port}]}
   peer -> orq   probe_result  {ok: {id: rtt_s}, fail: [ids], handshake_s}
   orq  -> peer  round_plan    {round, version, aggregator, host, port, participants, method,
-                               hparams, deadline_s, min_clients, [model: {W, b}] }
+                               hparams (incluye mu de FedProx), server (beta, eta_s, handoff),
+                               state_holder, deadline_s, min_clients, [model: {W, b}] }
   agr  -> orq   round_report  {round, version, ok, W, b, responded, excluded, delivered,
                                clients, bytes, wait_s, agg_s, reason}
 
 Plano de datos (directo entre peers, SIN pasar por el orquestador):
   peer -> agr   update        {round, version, n, W, b, metrics, train_time_s}
   agr  -> peer  global        {round, version+1, W, b}
+  ant  -> agr   state_handoff {round, version, state: {vW, vb} | null}   (solo FedAvgM, al cambiar
+                               de agregador con momentum_handoff = transfer)
+
+Metodos: FedAvg y FedProx agregan igual (FedProx solo agrega el termino proximal mu al
+entrenamiento local). FedAvgM guarda el momento v en el agregador; `state_holder` (lo indica
+el orquestador) es el ultimo peer que agrego con exito y por lo tanto tiene v. Si el nuevo
+agregador es otro, el holder le envia su v antes de entrenar; si no llega en handoff_timeout,
+el nuevo agregador arranca con v = 0 ("lost"). Con momentum_handoff = reset siempre arranca en 0.
 
 El modelo global lo tiene cada peer (el ultimo `global` recibido). El round_plan solo trae
 `model` para el peer que se perdio el global anterior (caida, reingreso o ronda fallida).
@@ -29,15 +38,16 @@ import time
 
 import numpy as np
 
-from common import config, data, transporte
-from common.aggregation import UpdateInvalido
+from common import config, data, datasets, transporte
+from common.aggregation import UpdateInvalido, crear_agregador
+from common.model import como_b
 from common.malla import NodoMalla
 from master_edge.aggregator import RondaAgregador
 from worker_node.logistic_model import EntrenadorLocal
 from worker_node.receptor import EnsambladorParticion
 
 ORQ = config.MASTER_ID
-TIPOS_DATOS = ("update", "global", "handshake", "ack")
+TIPOS_DATOS = ("update", "global", "handshake", "ack", "state_handoff")
 
 
 def fallo_una_vez(desde_ronda):
@@ -57,9 +67,9 @@ def fallo_una_vez(desde_ronda):
 
 class Peer:
     def __init__(self, peer_id, orq_host, orq_port=config.PORT, listen_port=config.PORT, advertise="",
-                 keydir=config.KEYDIR, dataset=None, csv=data.ADULT_CSV, val_frac=0.10, test_frac=0.20,
+                 keydir=config.KEYDIR, dataset=None, csv=None, val_frac=0.10, test_frac=0.20,
                  seed=42, reconnect_s=config.RECONNECT_S, bind_host="0.0.0.0", sim_bw_mbps=None,
-                 sim_fallo_agregando=None):
+                 sim_fallo_agregando=None, dataset_name="adult", hash_dim=datasets.HASH_DIM, max_rows=None):
         """
         sim_bw_mbps:          SOLO SIMULACION. Ancho de banda simulado (retardo bytes/bw antes de
                               transmitir datos); puede ser un callable ronda -> Mbps. None = red real.
@@ -70,7 +80,8 @@ class Peer:
         self.id = peer_id
         self.log = logging.getLogger(f"peer.{peer_id}")
         self.orq = (orq_host, orq_port)
-        self.ds = dataset or data.cargar(csv, val_frac, test_frac, seed)
+        self.ds = dataset or datasets.cargar(dataset_name, csv, val_frac, test_frac, seed, hash_dim, max_rows)
+        self.n_classes = getattr(self.ds, "n_classes", 2)
         self.huella = self.ds.huella()
         self.reconnect_s = reconnect_s
         self.sim_bw, self.sim_fallo = sim_bw_mbps, sim_fallo_agregando
@@ -82,6 +93,9 @@ class Peer:
         self.entrenador = None
         self.W, self.b, self.version = None, None, -1       # ultimo modelo global conocido
         self.adelantados = {}                                # ronda -> [(origen, update)] llegados antes del plan
+        self.handoffs = {}                                   # ronda -> state_handoff recibido (FedAvgM)
+        self.servidor, self.estado_version = None, None      # agregador con estado (FedAvgM) y version que produjo
+        self._handoff_rx_contado = 0                         # bytes de state_handoff ya atribuidos a una ronda
         self.ultimo_plan = 0
         self._fin = threading.Event()
         self._registrar_ya = threading.Event()
@@ -119,7 +133,8 @@ class Peer:
     def _registrar(self):
         host, port = self.nodo.direccion()
         self.nodo.send(ORQ, {"type": "register", "data_fingerprint": self.huella,
-                             "n_features": self.ds.n_features, "has_partition": self.entrenador is not None,
+                             "n_features": self.ds.n_features, "n_classes": self.n_classes,
+                             "has_partition": self.entrenador is not None,
                              "listen_port": port, "host": host, "version": self.version})
         self.log.info("registrado ante el orquestador (escucho en %s:%s)", host, port)
 
@@ -155,6 +170,8 @@ class Peer:
                 self._on_global(origen, msg)
             elif tipo == "update":
                 self.adelantados.setdefault(msg.get("round"), []).append((origen, msg))   # aun sin plan
+            elif tipo == "state_handoff":
+                self.handoffs[msg.get("round")] = msg
             elif origen == ORQ and tipo == "sync":
                 self.log.info("sync: ronda %s, version %s", msg.get("round"), msg.get("version"))
             elif origen == ORQ and tipo == "fin":
@@ -175,7 +192,7 @@ class Peer:
         idx = np.asarray(p["indices"], dtype=np.int64)
         if not np.all(np.isin(idx, self.ds.train_idx)):
             raise ValueError("la particion incluye filas que no son de entrenamiento: rechazada")
-        self.entrenador = EntrenadorLocal(*self.ds.subset(idx))
+        self.entrenador = EntrenadorLocal(*self.ds.subset(idx), n_classes=self.n_classes)
         self.nodo.send(ORQ, {"type": "partition_ack", "n": p["n"], "hist": p["hist"]})
         self.log.info("particion %s recibida: %d muestras, hist %s", p["scheme"], p["n"], p["hist"])
 
@@ -183,7 +200,7 @@ class Peer:
         v = int(msg["version"])
         if v <= self.version:
             return
-        self.W, self.b = transporte.desempaquetar(msg["W"]), float(transporte.desempaquetar(msg["b"]))
+        self.W, self.b = transporte.desempaquetar(msg["W"]), como_b(transporte.desempaquetar(msg["b"]))
         self.version = v
         self.log.info("modelo global v%d recibido de %s", v, origen)
 
@@ -191,7 +208,7 @@ class Peer:
         """(W, b) de la version del plan, o None si no lo tengo (espera un poco al global)."""
         if "model" in plan:
             m = plan["model"]
-            self.W, self.b = transporte.desempaquetar(m["W"]), float(transporte.desempaquetar(m["b"]))
+            self.W, self.b = transporte.desempaquetar(m["W"]), como_b(transporte.desempaquetar(m["b"]))
             self.version = plan["version"]
         fin = time.time() + 3.0
         while self.version < plan["version"] and time.time() < fin:   # el global puede venir en camino
@@ -203,6 +220,8 @@ class Peer:
                 self._on_global(origen, msg)
             elif msg.get("type") == "update":
                 self.adelantados.setdefault(msg.get("round"), []).append((origen, msg))
+            elif msg.get("type") == "state_handoff":
+                self.handoffs[msg.get("round")] = msg
             else:
                 self.q.put((origen, msg))                       # se atiende despues
                 time.sleep(0.05)
@@ -218,7 +237,8 @@ class Peer:
     def _entrenar(self, plan, W, b):
         hp = plan["hparams"]
         res = self.entrenador.ronda(W, b, hp["local_epochs"], hp["batch_size"], hp["lr"], hp["l2"],
-                                    seed=hp["seed"] + plan["participants"].index(self.id))
+                                    seed=hp["seed"] + plan["participants"].index(self.id),
+                                    mu=float(hp.get("mu", 0.0)))         # mu > 0 solo con FedProx
         return {"type": "update", "round": plan["round"], "version": plan["version"], "n": res["n"],
                 "W": transporte.empaquetar(res["W"]), "b": transporte.empaquetar(res["b"]),
                 "metrics": res["metrics"], "train_time_s": res["train_time_s"]}
@@ -237,6 +257,8 @@ class Peer:
             return
         modelo = self._modelo_para(plan)
         soy_agregador = plan["aggregator"] == self.id
+        if not soy_agregador:
+            self._enviar_handoff(plan)                           # FedAvgM: si tengo el momento, lo paso
         if soy_agregador:
             self._agregar(plan, modelo)
             return
@@ -260,7 +282,7 @@ class Peer:
             return
         antes = {t: self.nodo.contador.total(tipo=t) for t in TIPOS_DATOS}
         self.nodo.permitir(set(plan["participants"]) | {ORQ})
-        agg = RondaAgregador(rid, plan["version"], plan["participants"], self.ds.n_features)
+        agg = RondaAgregador(rid, plan["version"], plan["participants"], self.ds.n_features, self.n_classes)
         extra = {}
         try:
             if modelo is not None:                               # el agregador tambien entrena
@@ -292,9 +314,19 @@ class Peer:
                 rep.update(ok=False, version=plan["version"], delivered=[],
                            reason=f"{len(responded)} updates validos (< min_clients={plan['min_clients']})")
             else:
+                handoff = self._preparar_servidor(plan, fin)
                 ta = time.perf_counter()
-                W, b, pesos = agg.agregar()
+                W_avg, b_avg, pesos = agg.agregar()
+                if self.servidor.con_estado and modelo is not None:
+                    W, b = self.servidor.agregar(modelo[0], modelo[1], W_avg, b_avg)
+                else:                                            # FedAvg/FedProx, o sin el global previo
+                    W, b = W_avg, b_avg
+                    if self.servidor.con_estado:
+                        self.servidor.cargar(None)
+                        handoff = "lost_no_model"
+                self.estado_version = plan["version"] + 1
                 agg_s = time.perf_counter() - ta
+                rep["handoff"] = handoff
                 self.W, self.b, self.version = W, b, plan["version"] + 1
                 glob = {"type": "global", "round": rid, "version": self.version,
                         "W": transporte.empaquetar(W), "b": transporte.empaquetar(b)}
@@ -305,15 +337,91 @@ class Peer:
                            weights={k: round(v, 6) for k, v in pesos.items()}, agg_s=agg_s)
             time.sleep(0.05)                                     # que lleguen los ACK al contador
             rep["bytes"] = {t: self.nodo.contador.total(tipo=t) - antes[t] for t in TIPOS_DATOS}
+            # el state_handoff puede llegar ANTES de que empiece _agregar (el holder lo envia al recibir
+            # el plan): se cuenta todo lo recibido de ese tipo que aun no se atribuyo a una ronda
+            rx_handoff = self.nodo.contador.total(direccion="rx", tipo="state_handoff")
+            rep["bytes"]["state_handoff"] = rx_handoff - self._handoff_rx_contado
+            self._handoff_rx_contado = rx_handoff
             self.nodo.send(ORQ, rep)
             self.log.info("ronda %d AGREGADA por mi: %d/%d updates -> v%s", rid, len(responded),
                           len(plan["participants"]), rep["version"])
         finally:
             self.nodo.permitir(None)
 
+    # ------------------------------------------------------------------ FedAvgM: estado del servidor
+    def _enviar_handoff(self, plan):
+        """Si soy el state_holder y agrega otro, le envio mi momento (o null si no lo tengo al dia)."""
+        srv = plan.get("server", {})
+        if (plan.get("method") != "fedavgm" or plan.get("state_holder") != self.id
+                or srv.get("handoff", "transfer") != "transfer"):
+            return
+        estado = None
+        if self.servidor is not None and self.servidor.con_estado and self.estado_version == plan["version"]:
+            e = self.servidor.estado()
+            if e is not None:
+                estado = {"vW": transporte.empaquetar(e["vW"]), "vb": transporte.empaquetar(e["vb"])}
+        msg = {"type": "state_handoff", "round": plan["round"], "version": plan["version"], "state": estado}
+        try:
+            self.nodo.conectar(plan["aggregator"], plan["host"], plan["port"])
+            if estado is not None:
+                self._retardo(len(str(estado["vW"])), plan["round"])
+            self.nodo.send(plan["aggregator"], msg)
+            self.log.info("ronda %d: state_handoff (%s) enviado a %s", plan["round"],
+                          "momento" if estado else "sin estado", plan["aggregator"])
+        except (OSError, ConnectionError, ValueError) as e:
+            self.log.warning("ronda %d: no pude enviar el state_handoff a %s: %s", plan["round"], plan["aggregator"], e)
+
+    def _preparar_servidor(self, plan, fin_ronda):
+        """
+        Deja listo self.servidor para agregar esta ronda. Devuelve el estado del handoff:
+        not_needed (FedAvg/FedProx), first (no hay momento previo), local (yo tengo el momento),
+        reset (variante reset), received, lost (no llego a tiempo o venia vacio).
+        """
+        srv = plan.get("server", {})
+        metodo = plan.get("method", "fedavg")
+        if metodo != "fedavgm":
+            self.servidor = crear_agregador(metodo)
+            return "not_needed"
+        holder, rid = plan.get("state_holder"), plan["round"]
+        local_ok = (holder == self.id and self.servidor is not None and self.servidor.con_estado
+                    and self.estado_version == plan["version"])
+        if local_ok:
+            return "local"
+        self.servidor = crear_agregador("fedavgm", srv.get("beta", 0.9), srv.get("lr", 1.0))
+        if holder is None:
+            return "first"
+        if srv.get("handoff", "transfer") == "reset":
+            return "reset"
+        fin = min(time.time() + float(srv.get("timeout", 5.0)), max(fin_ronda, time.time() + 0.5))
+        while rid not in self.handoffs and time.time() < fin:
+            try:
+                origen, msg = self.q.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if msg.get("type") == "state_handoff":
+                self.handoffs[msg.get("round")] = msg
+            elif msg.get("type") == "fin":
+                self.q.put((origen, msg))
+                break
+            else:
+                self._atender(origen, msg)
+        msg = self.handoffs.pop(rid, None)
+        self.handoffs = {r: v for r, v in self.handoffs.items() if r is not None and r > rid}
+        if not msg or not msg.get("state") or msg.get("version") != plan["version"]:
+            self.log.warning("ronda %d: sin momento del agregador anterior (%s): v = 0", rid, holder)
+            return "lost"
+        try:
+            st = msg["state"]
+            self.servidor.cargar({"vW": transporte.desempaquetar(st["vW"]), "vb": transporte.desempaquetar(st["vb"])})
+        except (KeyError, ValueError, UpdateInvalido) as e:
+            self.log.warning("ronda %d: state_handoff invalido: %s", rid, e)
+            self.servidor.cargar(None)
+            return "lost"
+        return "received"
+
     def _aceptar(self, agg, origen, msg, extra):
         try:
-            m = {**msg, "W": transporte.desempaquetar(msg["W"]), "b": float(transporte.desempaquetar(msg["b"]))}
+            m = {**msg, "W": transporte.desempaquetar(msg["W"]), "b": como_b(transporte.desempaquetar(msg["b"]))}
             agg.aceptar(origen, m)
             extra[origen] = {"n": msg["n"], "train_time_s": msg.get("train_time_s"),
                              **{k: msg.get("metrics", {}).get(k) for k in ("train_loss", "acc_before", "acc_after")}}

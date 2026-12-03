@@ -30,7 +30,7 @@ import numpy as np
 from common import config, transporte
 from common.agente_ducb import recompensa
 from common.malla import NodoMalla
-from common.model import LogisticModel
+from common.model import como_b, crear_modelo
 from common.politicas import desde_config
 from master_edge.coordinador import CAMPOS_EVENTOS, _Csv
 from master_edge.distribuidor import enviar_particion
@@ -38,11 +38,12 @@ from master_edge.distribuidor import enviar_particion
 log = logging.getLogger("master")
 
 CAMPOS_GLOBALES = [
-    "round", "version", "aggregator", "aggregator_changed", "policy", "method", "expected", "responded",
+    "round", "version", "aggregator", "aggregator_changed", "policy", "method", "dataset", "expected", "responded",
     "excluded", "aggregated", "n_aggregated", "round_timeout_s", "duration_s", "wait_s", "agg_s", "eval_s",
     "val_loss", "val_accuracy", "test_loss", "test_accuracy", "test_precision_macro", "test_recall_macro",
-    "test_f1_macro", "reward", "t_ref_s", "bytes_update", "bytes_global", "bytes_handshake", "bytes_data",
-    "bytes_control", "models_resent", "failed_reason", "elapsed_s",
+    "test_f1_macro", "test_auc_macro", "reward", "t_ref_s", "bytes_update", "bytes_global", "bytes_handshake",
+    "bytes_handoff", "bytes_data", "bytes_control", "models_resent", "state_holder", "handoff", "failed_reason",
+    "elapsed_s",
 ]
 CAMPOS_CLIENTES = ["round", "client", "status", "aggregator", "model_version", "n_samples", "fedavg_weight",
                    "local_train_loss", "local_acc_before", "local_acc_after", "train_time_s", "detail"]
@@ -51,8 +52,9 @@ CAMPOS_TRAZA = ["round", "disponibles", "elegido", "motivo", "ucb", "media", "N"
 
 class Orquestador:
     def __init__(self, cfg, dataset_eval, manifiesto, out_dir, keydir=config.KEYDIR, port=config.PORT,
-                 huella_datos=None, bind_host="0.0.0.0"):
+                 huella_datos=None, bind_host="0.0.0.0", n_classes=2):
         self.cfg = cfg
+        self.n_classes = n_classes
         self.Xval, self.yval, self.Xte, self.yte = dataset_eval
         self.n_features = self.Xte.shape[1]
         self.manifiesto = manifiesto
@@ -61,7 +63,8 @@ class Orquestador:
         self.q = queue.Queue()
         self.nodo = None
         self.politica = desde_config(cfg)
-        self.modelo = LogisticModel(self.n_features)
+        self.modelo = crear_modelo(self.n_features, n_classes)      # logistica (2 clases) o softmax
+        self.holder = None            # FedAvgM: ultimo agregador con exito = quien tiene el momento v
         self.version, self.round_id = 0, 0
         self.peers = {}               # id -> {"host", "port", "pos", "listo"}
         self.candidatos = set()
@@ -150,8 +153,9 @@ class Orquestador:
             self.evento("register_rejected", p, "el dataset/preprocesamiento local NO coincide")
             self._enviar(p, {"type": "fin", "reason": "data_fingerprint_mismatch"})
             return
-        if msg.get("n_features") != self.n_features:
-            self.evento("register_rejected", p, f"n_features {msg.get('n_features')} != {self.n_features}")
+        if msg.get("n_features") != self.n_features or msg.get("n_classes", 2) != self.n_classes:
+            self.evento("register_rejected", p, f"n_features/n_classes {msg.get('n_features')}/{msg.get('n_classes', 2)} "
+                        f"!= {self.n_features}/{self.n_classes} (¿otro --dataset?)")
             return
         host = msg.get("host") or self.nodo.ip_de(p)
         if host in ("127.0.0.1", "localhost") and self.nodo.ip_de(p) not in ("127.0.0.1", None):
@@ -249,7 +253,8 @@ class Orquestador:
         self._esperar(cfg.round_timeout, hasta=lambda: len(self._listos()) >= cfg.min_clients)
         participantes = self._listos()
         disponibles = sorted(set(participantes) & self.candidatos)
-        fila = dict(round=rid, version=self.version, policy=cfg.policy, method="fedavg",
+        fila = dict(round=rid, version=self.version, policy=cfg.policy, method=cfg.method, dataset=cfg.dataset,
+                    state_holder=self.holder or "",
                     expected=len(participantes), round_timeout_s=cfg.round_timeout, responded=0,
                     excluded=0, aggregated=0, n_aggregated=0, failed_reason="", aggregator="")
         if len(participantes) < cfg.min_clients or not disponibles:
@@ -263,9 +268,13 @@ class Orquestador:
         ctrl_antes = self.nodo.contador.total()
         plan = {"type": "round_plan", "round": rid, "version": self.version, "aggregator": a,
                 "host": self.peers[a]["host"], "port": self.peers[a]["port"], "prev_aggregator": self.agregador_previo,
-                "participants": participantes, "method": "fedavg", "min_clients": cfg.min_clients,
+                "participants": participantes, "method": cfg.method, "min_clients": cfg.min_clients,
                 "hparams": {"local_epochs": cfg.local_epochs, "batch_size": cfg.batch_size, "lr": cfg.lr,
-                            "l2": cfg.l2, "seed": cfg.seed + 1000 * rid},
+                            "l2": cfg.l2, "seed": cfg.seed + 1000 * rid,
+                            "mu": cfg.mu if cfg.method == "fedprox" else 0.0},
+                "server": {"beta": cfg.server_momentum, "lr": cfg.server_lr, "handoff": cfg.momentum_handoff,
+                           "timeout": cfg.handoff_timeout},
+                "state_holder": self.holder,
                 "deadline_s": cfg.round_timeout}
         modelo = {"W": transporte.empaquetar(self.modelo.W), "b": transporte.empaquetar(self.modelo.b)}
         reenvios = 0
@@ -296,8 +305,10 @@ class Orquestador:
         self._traza(rid, rw)
         b = (rep or {}).get("bytes", {})
         fila.update(reward=rw, t_ref_s=t_ref, models_resent=reenvios, bytes_update=b.get("update"), bytes_global=b.get("global"),
-                    bytes_handshake=b.get("handshake"),
-                    bytes_data=sum(b.get(k, 0) for k in ("update", "global", "handshake", "ack")) if b else None,
+                    bytes_handshake=b.get("handshake"), bytes_handoff=b.get("state_handoff"),
+                    handoff=(rep or {}).get("handoff", ""),
+                    bytes_data=sum(b.get(k, 0) for k in ("update", "global", "handshake", "ack", "state_handoff"))
+                    if b else None,
                     bytes_control=self.nodo.contador.total() - ctrl_antes)
         if rep is None:
             fila["failed_reason"] = f"el agregador {a} no envio round_report en {fin - t0:.0f} s"
@@ -310,8 +321,9 @@ class Orquestador:
             fila["failed_reason"] = rep.get("reason", "el agregador no agrego")
             self.evento("round_failed", a, fila["failed_reason"], round_id=rid)
             return self._cerrar(fila, t0, participantes, rep)
-        self.modelo.set_params(transporte.desempaquetar(rep["W"]), float(transporte.desempaquetar(rep["b"])))
+        self.modelo.set_params(transporte.desempaquetar(rep["W"]), como_b(transporte.desempaquetar(rep["b"])))
         self.version = rep["version"]
+        self.holder = a
         self.al_dia = set(rep.get("delivered", []))
         fila.update(version=self.version, aggregated=1, n_aggregated=len(rep["responded"]))
         self.checkpoint()
@@ -357,7 +369,7 @@ class Orquestador:
         fila.update(eval_s=time.perf_counter() - te, duration_s=time.time() - t0, elapsed_s=self._t(),
                     val_loss=v["loss"], val_accuracy=v["accuracy"], test_loss=t["loss"],
                     test_accuracy=t["accuracy"], test_precision_macro=t["precision_macro"],
-                    test_recall_macro=t["recall_macro"], test_f1_macro=t["f1_macro"])
+                    test_recall_macro=t["recall_macro"], test_f1_macro=t["f1_macro"], test_auc_macro=t["auc_macro"])
         fila["confusion"] = t["confusion"]
         self.csv_glob.fila(**fila)
         self.filas.append(fila)
@@ -412,8 +424,9 @@ class Orquestador:
         with open(os.path.join(self.out, "comm_bytes.csv"), "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(["plano", "tipo", "bytes"])
-            for k in ("update", "global", "handshake"):
-                w.writerow(["datos", k, sum(fi.get(f"bytes_{k}") or 0 for fi in self.filas)])
+            for k in ("update", "global", "handshake", "state_handoff"):
+                col = "bytes_handoff" if k == "state_handoff" else f"bytes_{k}"
+                w.writerow(["datos", k, sum(fi.get(col) or 0 for fi in self.filas)])
             for tipo, v in sorted(self.nodo.contador.por_tipo().items()):
                 w.writerow(["control", tipo, v["bytes"]])
 
@@ -424,10 +437,17 @@ class Orquestador:
         elegidos = [f["aggregator"] for f in fil if f.get("aggregator")]
         return {
             "architecture": "semidecentralized", "policy": self.cfg.policy, "scheme": self.cfg.scheme,
+            "dataset": self.cfg.dataset, "method": self.cfg.method,
+            "alpha": self.cfg.alpha if self.cfg.scheme == "noniid" else None,
             "run": self.cfg.nombre, "rounds_requested": self.cfg.rounds, "rounds_completed": len(ag),
             "rounds_failed": len(fil) - len(ag), "attempts": len(fil), "aborted": self.abortado,
             "final_model_version": self.version, "final_test_accuracy": ult.get("test_accuracy"),
             "final_test_loss": ult.get("test_loss"), "final_test_f1_macro": ult.get("test_f1_macro"),
+            "final_test_auc_macro": ult.get("test_auc_macro"),
+            "handoffs": {k: sum(1 for f in fil if f.get("handoff") == k)
+                         for k in ("received", "lost", "reset", "local", "first", "lost_no_model")
+                         if any(f.get("handoff") == k for f in fil)},
+            "bytes_handoff_total": int(sum(f.get("bytes_handoff") or 0 for f in fil)),
             "final_confusion_matrix": ult.get("confusion"),
             "aggregator_counts": {p: elegidos.count(p) for p in sorted(set(elegidos))},
             "aggregator_changes": sum(f.get("aggregator_changed") or 0 for f in fil),

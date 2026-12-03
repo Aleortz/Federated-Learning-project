@@ -32,6 +32,35 @@ def clasificacion(y_true, y_pred, n_clases=2):
     }
 
 
+def _auc_binaria(y, s):
+    """AUC ROC por rangos (Mann-Whitney) con empates promediados. NaN si falta una clase."""
+    y, s = np.asarray(y), np.asarray(s, dtype=float)
+    pos = y == 1
+    npos, nneg = int(pos.sum()), int((~pos).sum())
+    if npos == 0 or nneg == 0:
+        return float("nan")
+    orden = np.argsort(s, kind="mergesort")
+    _, inv, cuenta = np.unique(s[orden], return_inverse=True, return_counts=True)
+    fin = np.cumsum(cuenta)
+    rangos = np.empty(len(s))
+    rangos[orden] = ((fin - cuenta + 1 + fin) / 2.0)[inv]         # rango medio de cada grupo de empates
+    return float((rangos[pos].sum() - npos * (npos + 1) / 2.0) / (npos * nneg))
+
+
+def auc_macro(y_true, scores, n_clases=2):
+    """
+    AUC ROC. Binaria: scores = probabilidad de la clase 1 (vector). Multiclase: scores (n, C)
+    y AUC uno-contra-resto promediada (macro) sobre las clases presentes en y_true.
+    """
+    y_true = np.asarray(y_true, dtype=np.int64)
+    scores = np.asarray(scores, dtype=float)
+    if scores.ndim == 1:
+        return _auc_binaria(y_true, scores)
+    vals = [_auc_binaria((y_true == c).astype(int), scores[:, c]) for c in range(n_clases)]
+    vals = [v for v in vals if np.isfinite(v)]
+    return float(np.mean(vals)) if vals else float("nan")
+
+
 def jensen_shannon(p, q):
     """Divergencia de Jensen-Shannon en bits (0 = iguales, 1 = soportes disjuntos)."""
     p, q = np.asarray(p, dtype=float), np.asarray(q, dtype=float)

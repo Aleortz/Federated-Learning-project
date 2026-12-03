@@ -70,8 +70,9 @@ def separar(y, val_frac, test_frac, seed):
 class Dataset:
     """X (n, d) float64, y (n,) int64 y los indices de cada split sobre las filas del CSV."""
 
-    def __init__(self, X, y, train_idx, val_idx, test_idx, feature_names, seed):
+    def __init__(self, X, y, train_idx, val_idx, test_idx, feature_names, seed, clases=CLASES, nombre="adult"):
         self.X, self.y = X, y
+        self.clases, self.nombre = tuple(clases), nombre
         self.train_idx, self.val_idx, self.test_idx = train_idx, val_idx, test_idx
         self.feature_names = feature_names
         self.seed = seed
@@ -79,6 +80,10 @@ class Dataset:
     @property
     def n_features(self):
         return self.X.shape[1]
+
+    @property
+    def n_classes(self):
+        return len(self.clases)
 
     def subset(self, idx):
         idx = np.asarray(idx, dtype=np.int64)

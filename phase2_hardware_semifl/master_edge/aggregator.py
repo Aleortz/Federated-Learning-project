@@ -19,8 +19,9 @@ class RondaCerrada(UpdateInvalido):
 
 
 class RondaAgregador:
-    def __init__(self, round_id, version, esperados, n_features):
+    def __init__(self, round_id, version, esperados, n_features, n_classes=2):
         self.round_id = round_id
+        self.n_classes = n_classes
         self.version = version
         self.esperados = set(esperados)
         self.n_features = n_features
@@ -40,7 +41,7 @@ class RondaAgregador:
         if worker_id in self.recibidos:
             raise UpdateInvalido(f"{worker_id} ya envio su actualizacion en esta ronda")
         n = aggregation.validar_n(msg.get("n"))
-        W, b = aggregation.validar_parametros(msg.get("W"), msg.get("b"), self.n_features)
+        W, b = aggregation.validar_parametros(msg.get("W"), msg.get("b"), self.n_features, self.n_classes)
         self.recibidos[worker_id] = (W, b, n, msg)
 
     def pendientes(self):

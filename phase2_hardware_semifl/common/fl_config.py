@@ -15,6 +15,9 @@ from dataclasses import dataclass, field
 
 ESQUEMAS = ("iid", "noniid")
 POLITICAS = ("rr", "lottery", "bandit", "fixed")
+DATASETS = ("adult", "bank", "diabetes", "agnews")
+METODOS = ("fedavg", "fedprox", "fedavgm")
+HANDOFF = ("transfer", "reset")
 
 
 @dataclass
@@ -32,6 +35,9 @@ class FLConfig:
     optimizer: str = "sgd"             # solo se implementa SGD con minibatch
     loss: str = "binary_cross_entropy"
     # ---- datos ----
+    dataset: str = "adult"             # adult | bank | diabetes | agnews (ver common/datasets.py)
+    hash_dim: int = 2048               # AG News: dimension del hashing de texto
+    max_rows: int = 30000              # AG News: submuestra estratificada (0 = las 120 000)
     seed: int = 42
     val_frac: float = 0.10
     test_frac: float = 0.20
@@ -53,6 +59,13 @@ class FLConfig:
     bandit_gamma: float = 0.95         # D-UCB: olvido del pasado (memoria ~ 1/(1-gamma) rondas; 1 = UCB1)
     reward_beta: float = 0.1           # peso de la equidad f_t en la recompensa (0 = sin equidad)
     reward_tref: float = 0.0           # normalizador T_ref (s); 0 = automatico: 4 x mediana de las rondas recientes
+    # ---- metodo de agregacion ----
+    method: str = "fedavg"             # fedavg | fedprox | fedavgm
+    mu: float = 0.01                   # FedProx: peso del termino proximal
+    server_momentum: float = 0.9       # FedAvgM: beta
+    server_lr: float = 1.0             # FedAvgM: eta_s
+    momentum_handoff: str = "transfer" # FedAvgM al cambiar de agregador: transfer (state_handoff) | reset
+    handoff_timeout: float = 5.0       # espera maxima del state_handoff en el nuevo agregador (s)
     # ---- malla (semidescentralizado) ----
     listen_port: int = 8080            # puerto del servidor de cada peer (8081 en la PC del orquestador)
     advertise: str = ""                # IP de LAN que el peer anuncia; vacio = la detectada
@@ -101,6 +114,22 @@ class FLConfig:
             err.append("reward_tref debe ser >= 0 (0 = automatico)")
         if self.reward_beta < 0:
             err.append("reward_beta debe ser >= 0")
+        if self.dataset not in DATASETS:
+            err.append(f"dataset debe ser uno de {DATASETS}")
+        if self.method not in METODOS:
+            err.append(f"method debe ser uno de {METODOS}")
+        if self.momentum_handoff not in HANDOFF:
+            err.append(f"momentum_handoff debe ser uno de {HANDOFF}")
+        if self.mu < 0:
+            err.append("mu debe ser >= 0")
+        if not 0 <= self.server_momentum < 1:
+            err.append("server_momentum debe estar en [0, 1)")
+        if self.server_lr <= 0:
+            err.append("server_lr debe ser > 0")
+        if self.handoff_timeout <= 0:
+            err.append("handoff_timeout debe ser > 0")
+        if self.hash_dim < 16 or self.max_rows < 0:
+            err.append("hash_dim debe ser >= 16 y max_rows >= 0")
         if not 1 <= self.listen_port <= 65535:
             err.append("listen_port debe estar entre 1 y 65535")
         if err:

@@ -7,7 +7,11 @@ de cada ronda con la politica y evalua el modelo global en el test.
     python -m master_edge.run_orquestador --n-clients 5 --dataset bank --method fedprox --mu 0.01 --policy bandit
     python -m master_edge.run_orquestador --n-clients 5 --dataset agnews --lr 1.0 --method fedavgm --momentum-handoff transfer
 
-(desde phase2_hardware_semifl/). Cada peer corre `python -m worker_node.run_peer` en su PC.
+    # ORQUESTADOR DE RESPALDO en otra PC (mismos argumentos de experimento + estos):
+    python -m master_edge.run_orquestador --n-clients 5 --policy bandit --rounds 30            --id MASTER2 --port 8082 --respaldo-de 192.168.1.50:8080
+
+(desde phase2_hardware_semifl/). Cada peer corre `python -m worker_node.run_peer` en su PC
+(con --respaldo IP:8082 para que sepa a donde ir si cae el primario).
 Requiere claves en MALLA (todos los nodos conocen la publica de todos, incluido MASTER) y TCP
 abierto en todas las PCs. Resultados en results/<run-name>/.
 """
@@ -23,8 +27,13 @@ log = logging.getLogger("master")
 
 
 def ejecutar_orquestador(cfg, keydir=config.KEYDIR, port=config.PORT, csv=None, tras_arrancar=None,
-                         graficos=True, bind_host="0.0.0.0", dataset=None):
-    """Experimento semidescentralizado completo. Devuelve (resumen, directorio_de_resultados)."""
+                         graficos=True, bind_host="0.0.0.0", dataset=None, mi_id=config.MASTER_ID,
+                         respaldo_de=None, primario_id=config.MASTER_ID, failover_s=10.0, sim_caida_ronda=None):
+    """
+    Experimento semidescentralizado completo. Devuelve (resumen, directorio_de_resultados).
+    respaldo_de=(host, port): este orquestador es el RESPALDO del primario en esa direccion; espera
+    y solo actua si el primario cae (ver Orquestador.esperar_como_respaldo).
+    """
     from master_edge.orquestador import Orquestador
     cfg.validar()
     out = reporting.preparar_directorio(ruta_resultados(cfg), cfg.nombre)
@@ -40,12 +49,18 @@ def ejecutar_orquestador(cfg, keydir=config.KEYDIR, port=config.PORT, csv=None, 
     evaluacion = (*ds.subset(ds.val_idx), *ds.subset(ds.test_idx))
     huella, n_classes = ds.huella(), ds.n_classes
     del ds                                       # el orquestador no conserva datos de entrenamiento
-    orq = Orquestador(cfg, evaluacion, manifiesto, out, keydir, port, huella, bind_host=bind_host, n_classes=n_classes)
+    orq = Orquestador(cfg, evaluacion, manifiesto, out, keydir, port, huella, bind_host=bind_host, n_classes=n_classes,
+                      mi_id=mi_id, sim_caida_ronda=sim_caida_ronda)
     try:
         orq.start()
         if tras_arrancar:
             tras_arrancar(orq)
-        resumen = orq.ejecutar()
+        if respaldo_de:
+            accion, estado = orq.esperar_como_respaldo(*respaldo_de, primario=primario_id, failover_s=failover_s)
+            resumen = orq.ejecutar(estado) if accion == "takeover" else orq.resumen()
+            resumen["backup_action"] = accion
+        else:
+            resumen = orq.ejecutar()
     finally:
         orq.stop()
         logging.getLogger("master").removeHandler(h)
@@ -65,19 +80,38 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=config.PORT, help="puerto TCP del orquestador")
     ap.add_argument("--keydir", default=config.KEYDIR)
     ap.add_argument("--csv", default=None, help="ruta del CSV (por defecto data/<archivo de --dataset>)")
+    ap.add_argument("--id", default=config.MASTER_ID, help="ID de este orquestador (el respaldo: MASTER2)")
+    ap.add_argument("--respaldo-de", default=None, metavar="HOST[:PUERTO]",
+                    help="arranca como RESPALDO del orquestador primario en esa direccion")
+    ap.add_argument("--primario-id", default=config.MASTER_ID, help="ID del primario (con --respaldo-de)")
+    ap.add_argument("--failover", type=float, default=10.0,
+                    help="segundos sin el primario antes de tomar el control (con --respaldo-de)")
     args = ap.parse_args(argv)
+    respaldo_de = None
+    if args.respaldo_de:
+        host, _, puerto = args.respaldo_de.partition(":")
+        respaldo_de = (host, int(puerto or config.PORT))
+        if args.id == args.primario_id:
+            sys.exit("[CONFIG] el respaldo necesita otro ID (p. ej. --id MASTER2)")
     try:
         cfg = fl_config.desde_args(args)
     except ValueError as e:
         sys.exit(f"[CONFIG] {e}")
     try:
-        resumen, out = ejecutar_orquestador(cfg, args.keydir, args.port, args.csv)
+        if respaldo_de and not cfg.run_name:
+            cfg.run_name = f"{cfg.nombre}_respaldo"
+        resumen, out = ejecutar_orquestador(cfg, args.keydir, args.port, args.csv, mi_id=args.id,
+                                            respaldo_de=respaldo_de, primario_id=args.primario_id,
+                                            failover_s=args.failover)
     except (OSError, ValueError, data.DatasetError, TimeoutError, RuntimeError) as e:
         sys.exit(f"[X] {e}")
+    except KeyboardInterrupt:
+        sys.exit("[X] orquestador interrumpido (si habia respaldo conectado, el toma el control)")
     print(f"\nResultados en {out}")
     print({k: resumen[k] for k in ("dataset", "method", "rounds_completed", "rounds_failed", "final_test_accuracy",
                                     "final_test_f1_macro",
-                                    "aggregator_counts", "bytes_data_total", "total_time_s", "aborted")})
+                                    "aggregator_counts", "bytes_data_total", "total_time_s", "aborted",
+                                    "took_over_at_round") if k in resumen})
     return 1 if resumen["aborted"] else 0
 
 

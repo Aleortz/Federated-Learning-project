@@ -42,6 +42,25 @@ El modelo **no pasa por el orquestador**. Solo lo reenvía en el `round_plan` a 
 | **El agregador se cae** | El orquestador no recibe `round_report` antes del deadline. La ronda falla, el modelo no cambia y la recompensa es −1. En el reintento la política elige a otro y el modelo se reenvía a todos. |
 | Un peer se reconecta | Vuelve a registrarse, el orquestador lo sincroniza y le reenvía el modelo en el siguiente plan |
 | Demasiadas rondas fallidas seguidas | El experimento aborta de forma controlada (`round_retries`) |
+| **El orquestador se cae** | Si hay un **orquestador de respaldo** (MASTER2, en otra PC), este toma el control y el experimento sigue con el mismo modelo y la memoria del agente. Se pierde solo la ronda que estaba en curso. Ver "Orquestador de respaldo" abajo. Sin respaldo, el experimento se detiene. |
+
+### Orquestador de respaldo
+
+```
+PC Bryan:  MASTER ──orq_state tras cada ronda──► PC <respaldo>: MASTER2 (en espera)
+             ✗ se cae en la ronda R                 │ no puede reconectarse en --failover s
+                                                    ▼ toma el control
+peers: pierden a MASTER ── prueban MASTER, luego MASTER2 ──► se registran en MASTER2
+                                                    sigue en la ronda R+1, mismo modelo y agente
+```
+
+1. **Espera.** MASTER2 se conecta al primario y le envía `standby_hello`. Después de cada ronda, el primario le replica su estado (`orq_state`): ronda, versión y pesos del modelo, peers con su IP, puerto y partición, candidatos, memoria de la política (N, medias del D-UCB), tiempos para `T_ref` y rondas hechas.
+2. **Sin dos jefes.** Mientras el primario vive, si un peer se conecta a MASTER2, este le responde `not_active` y el peer vuelve a intentar con el primario. Los peers siempre prueban primero MASTER.
+3. **Detección.** Si MASTER2 pierde la sesión con el primario y no logra reconectarse durante `--failover` segundos (10 por defecto), toma el control.
+4. **Reanudación.** MASTER2 carga el último estado, verifica que su partición sea idéntica a la del primario (hash) y espera a que los peers se registren con él. No hace falta repartir de nuevo, porque cada peer conserva sus datos. La ronda que estaba en curso se da por perdida (su número se salta) y el primer plan reenvía el modelo a todos, porque nadie sabe qué versión tiene cada peer.
+5. **Fin normal.** Si el primario termina bien, su `fin` también le llega a MASTER2, que sale sin hacer nada.
+
+Límites. Si se cae solo el enlace entre MASTER y MASTER2 (los dos vivos), MASTER2 toma el control, pero los peers siguen con MASTER porque lo prueban primero. Entonces MASTER2 no junta peers suficientes y aborta solo, sin afectar al experimento. Si caen MASTER y MASTER2 a la vez, el experimento se detiene. Los resultados quedan repartidos: hasta la caída en `results/<run>/` de la PC de Bryan, y desde la toma de control en `results/<run>_respaldo/` de la PC del respaldo.
 
 ### Recompensa del agente
 
@@ -54,6 +73,7 @@ python -m scripts.run_semi_local --policy bandit --n-clients 5 --rounds 30
 python -m scripts.run_semi_local --policy rr --n-clients 5 --rounds 30 --heterogeneo --degradar 15
 python -m scripts.run_semi_local --policy bandit --n-clients 5 --rounds 30 --heterogeneo --degradar 15
 python -m scripts.run_semi_local --policy bandit --fallo-agregador 5          # caída del agregador
+python -m scripts.run_semi_local --policy bandit --caida-orquestador 3        # cae el orquestador; toma el control MASTER2
 python -m scripts.run_semi_local --policy bandit --scheme noniid --alpha 0.3
 ```
 
@@ -77,8 +97,9 @@ La accuracy es igual **a propósito**: con FedAvg el promedio no depende de qui�
 
 ```
 python -m common.keys --genkey <TU_ID>                 # cada uno, solo la suya (Bryan además: --genkey MASTER)
+                                                        # en la PC del respaldo además: --genkey MASTER2
 python -m common.keys --export <tu_id>.pub              # compartir este archivo en el grupo
-# juntar los 6 archivos (MASTER + 5 peers) en claves_malla.txt
+# juntar los 7 archivos (MASTER, MASTER2 + 5 peers) en claves_malla.txt
 python -m common.keys --import claves_malla.txt         # en TODAS las PCs
 python -m common.keys --list                            # comparar huellas entre todos
 ```
@@ -103,6 +124,18 @@ python -m worker_node.run_peer --id BRYAN --master <IP_BRYAN> --listen 8081 --ad
 # Cada una de las otras 4 PCs
 python -m worker_node.run_peer --id ERICK --master <IP_BRYAN>
 ```
+
+Con orquestador de respaldo (por ejemplo, en la PC de ERICK, puerto 8082, que también se abre en su firewall). Los argumentos del experimento tienen que ser **los mismos** que los del primario:
+
+```
+# PC del respaldo, otra terminal
+python -m master_edge.run_orquestador --n-clients 5 --policy bandit --rounds 30 --round-timeout 30 --run-name semi_bandit        --id MASTER2 --port 8082 --respaldo-de <IP_BRYAN>:8080
+
+# a TODOS los peers (incluido el de Bryan) se les agrega:
+python -m worker_node.run_peer ... --respaldo <IP_RESPALDO>:8082
+```
+
+Para la demostración en vivo: a mitad del experimento, cerrar el orquestador con Ctrl+C o cerrando la terminal. En unos 10 s, `events.csv` del respaldo muestra `primary_lost` → `takeover` → `resumed` → `reconnected` de cada peer, y las rondas siguen.
 
 El orden de arranque no importa: los peers reintentan la conexión. El orquestador espera hasta `--connect-timeout` (120 s) a que se registren los 5. Después reparte, hace el probe y arranca solo. Al terminar envía `fin` y los peers salen.
 

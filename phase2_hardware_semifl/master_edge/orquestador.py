@@ -16,7 +16,22 @@ Por experimento:
 Salida en results/<run>/: global_metrics.csv (columnas del CenFL + aggregator, policy,
 reward, bytes...), client_metrics.csv, events.csv, policy_trace.csv, comm_bytes.csv,
 summary.json, config.json, checkpoints/ y plots/.
+
+ORQUESTADOR DE RESPALDO (tolerancia a la caida del orquestador):
+  - un segundo orquestador (ID "MASTER2", otra PC) arranca en modo espera con
+    esperar_como_respaldo(): se conecta al primario y le manda standby_hello;
+  - el primario le replica su estado tras cada ronda (orq_state: ronda, version, modelo,
+    peers y particiones, candidatos, memoria de la politica, T_ref, rondas hechas...);
+  - mientras espera, a un peer que se le conecte le responde not_active (no hay dos
+    orquestadores activos a la vez si el primario vive);
+  - si pierde al primario y no puede reconectarse en `failover_s`, toma el control:
+    ejecutar(estado) sigue desde la ronda siguiente con el mismo modelo y el agente con su
+    memoria. La ronda que estaba en curso se da por perdida (su numero se salta) y el plan
+    reenvia el modelo a todos;
+  - los peers tienen la lista [MASTER, MASTER2]: al perder la sesion prueban en ese orden.
+  Si el primario termina normal, su `fin` tambien le llega al respaldo y este sale sin actuar.
 """
+import hashlib
 import csv
 import json
 import logging
@@ -50,14 +65,40 @@ CAMPOS_CLIENTES = ["round", "client", "status", "aggregator", "model_version", "
 CAMPOS_TRAZA = ["round", "disponibles", "elegido", "motivo", "ucb", "media", "N", "reward"]
 
 
+class _CaidaSimulada(Exception):
+    """SOLO PRUEBAS: el orquestador 'muere' sin avisar a nadie."""
+
+
+def huella_manifiesto(manifiesto):
+    """Hash de las particiones: el respaldo debe repartir exactamente lo mismo que el primario."""
+    cl = manifiesto["clients"]
+    claves = sorted(cl, key=lambda k: int(k)) if isinstance(cl, dict) else range(len(cl))
+    partes = [list(map(int, cl[k]["indices"])) for k in claves]
+    return hashlib.sha256(json.dumps(partes).encode()).hexdigest()[:16]
+
+
 class Orquestador:
     def __init__(self, cfg, dataset_eval, manifiesto, out_dir, keydir=config.KEYDIR, port=config.PORT,
-                 huella_datos=None, bind_host="0.0.0.0", n_classes=2):
+                 huella_datos=None, bind_host="0.0.0.0", n_classes=2, mi_id=config.MASTER_ID,
+                 sim_caida_ronda=None):
+        """
+        mi_id:            ID con el que este orquestador se autentica (MASTER; el respaldo, MASTER2).
+        sim_caida_ronda:  SOLO PRUEBAS. Tras enviar el round_plan de esa ronda el orquestador se
+                          cae sin avisar (cierra sus sesiones), como si se apagara la PC.
+        """
         self.cfg = cfg
+        self.mi_id = mi_id
+        self.sim_caida = sim_caida_ronda
+        self.caido = False
+        self.respaldos = set()        # orquestadores de respaldo conectados (reciben orq_state)
+        self.en_espera = False        # True mientras ESTE orquestador es un respaldo inactivo
+        self.tomo_control = None      # ronda desde la que este respaldo tomo el control
+        self._hechas, self._seguidas = 0, 0
         self.n_classes = n_classes
         self.Xval, self.yval, self.Xte, self.yte = dataset_eval
         self.n_features = self.Xte.shape[1]
         self.manifiesto = manifiesto
+        self.huella_part = huella_manifiesto(manifiesto)
         self.out, self.keydir, self.port, self.bind_host = out_dir, keydir, port, bind_host
         self.huella = huella_datos
         self.q = queue.Queue()
@@ -93,13 +134,13 @@ class Orquestador:
                  client, detail)
 
     def start(self):
-        self.nodo = NodoMalla(config.MASTER_ID, keydir=self.keydir, port=self.port, bind_host=self.bind_host,
+        self.nodo = NodoMalla(self.mi_id, keydir=self.keydir, port=self.port, bind_host=self.bind_host,
                               on_message=lambda p, m: self.q.put(("msg", p, m)),
                               on_connect=lambda p, s: self.q.put(("connect", p, s)),
                               on_disconnect=lambda p, s: self.q.put(("disconnect", p, s))).start()
 
     def stop(self):
-        if self.nodo:
+        if self.nodo and not self.caido:
             self.nodo.stop()
         for c in (self.csv_glob, self.csv_cli, self.csv_ev, self.csv_traza):
             c.cerrar()
@@ -121,7 +162,10 @@ class Orquestador:
         """Atiende lo que puede llegar en cualquier fase. Devuelve (peer, msg) si es de la ronda."""
         kind, p, msg = ev
         if kind == "disconnect":
-            if p in self.peers:
+            if p in self.respaldos:
+                self.respaldos.discard(p)
+                self.evento("backup_disconnected", p)
+            elif p in self.peers:
                 self.peers[p]["listo"] = False
                 self.al_dia.discard(p)
                 self.evento("disconnected", p)
@@ -129,7 +173,12 @@ class Orquestador:
         if kind != "msg":
             return None
         tipo = msg.get("type")
-        if tipo == "register":
+        if tipo == "standby_hello":
+            self.respaldos.add(p)
+            self.evento("backup_registered", p, "recibira el estado tras cada ronda")
+            if self.repartido:
+                self._replicar_a(p)
+        elif tipo == "register":
             self._on_register(p, msg)
         elif tipo == "partition_ack":
             self._on_ack(p, msg)
@@ -283,6 +332,8 @@ class Orquestador:
             falta = p not in self.al_dia
             reenvios += falta
             self._enviar(p, {**plan, "model": modelo} if falta else plan)
+        if self.sim_caida == rid:
+            raise _CaidaSimulada()
 
         rep, fin = None, t0 + cfg.round_timeout + max(5.0, 0.25 * cfg.round_timeout)
         while time.time() < fin:
@@ -387,32 +438,152 @@ class Orquestador:
             with open(os.path.join(self.out, "checkpoints", "policy_state.json"), "w") as f:
                 json.dump(est, f)
 
-    # ------------------------------------------------------------------ experimento
-    def ejecutar(self):
-        cfg = self.cfg
+    # ------------------------------------------------------------------ respaldo
+    def estado_replica(self):
+        """Todo lo que un respaldo necesita para seguir el experimento desde aqui."""
+        return {"type": "orq_state", "round": self.round_id, "version": self.version,
+                "W": transporte.empaquetar(self.modelo.W, "f64b64"),
+                "b": transporte.empaquetar(self.modelo.b, "f64b64"),
+                "peers": {p: {"host": d.get("host"), "port": d.get("port"), "pos": d["pos"]}
+                          for p, d in self.peers.items()},
+                "candidatos": sorted(self.candidatos), "holder": self.holder,
+                "agregador_previo": self.agregador_previo, "tiempos_ok": list(self.tiempos_ok),
+                "politica": self.politica.estado(), "hechas": self._hechas, "seguidas": self._seguidas,
+                "manifiesto": self.huella_part, "huella_datos": self.huella,
+                "elapsed_s": round(self._t(), 3)}
+
+    def _replicar_a(self, p):
         try:
-            self.esperar_peers()
-            self.repartir()
-            self.verificar_conectividad()
-            self.evento("experiment_start", detail=f"{cfg.scheme}, {cfg.rounds} rondas, politica={cfg.policy}, "
-                        f"min_clients={cfg.min_clients}")
-            hechas, seguidas = 0, 0
+            self.nodo.send(p, self.estado_replica())
+        except (OSError, ConnectionError) as e:
+            self.evento("backup_sync_failed", p, str(e))
+
+    def _replicar(self):
+        for p in sorted(self.respaldos):
+            self._replicar_a(p)
+
+    def esperar_como_respaldo(self, host, port, primario=config.MASTER_ID, failover_s=10.0):
+        """
+        Modo espera. Devuelve ("fin", None) si el primario termino normalmente, o
+        ("takeover", estado) si se cayo (estado = ultimo orq_state, o None si cayo antes de repartir).
+        Si nunca logra conectarse al primario sigue esperando (puede no haber arrancado aun).
+        """
+        self.en_espera = True
+        estado, conectado_alguna_vez, perdido, ultimo_intento = None, False, None, 0.0
+        self.evento("standby", detail=f"respaldo de {primario} en {host}:{port} (failover {failover_s:.0f} s)")
+        try:
+            while True:
+                if primario not in self.nodo.conectados() and time.time() - ultimo_intento >= 1.0:
+                    ultimo_intento = time.time()
+                    try:
+                        self.nodo.conectar(primario, host, port, timeout=2.0)
+                        self.nodo.send(primario, {"type": "standby_hello"})
+                        if perdido is not None or not conectado_alguna_vez:
+                            self.evento("primary_connected", primario)
+                        conectado_alguna_vez, perdido = True, None
+                    except (OSError, ConnectionError) as e:
+                        if conectado_alguna_vez and perdido is None:
+                            perdido = time.time()
+                            self.evento("primary_lost", primario, str(e))
+                if perdido is not None and time.time() - perdido >= failover_s:
+                    self.evento("takeover", primario,
+                                f"sin {primario} por {time.time() - perdido:.1f} s; ultimo estado: ronda "
+                                f"{estado['round'] if estado else '-'}")
+                    return "takeover", estado
+                try:
+                    kind, p, msg = self.q.get(timeout=0.3)
+                except queue.Empty:
+                    continue
+                if kind == "disconnect" and p == primario and conectado_alguna_vez and perdido is None:
+                    perdido = time.time()
+                    self.evento("primary_lost", primario, "sesion cerrada")
+                elif kind == "msg" and p == primario and msg.get("type") == "orq_state":
+                    estado = msg
+                elif kind == "msg" and p == primario and msg.get("type") == "fin":
+                    self.evento("primary_finished", primario, msg.get("reason", ""))
+                    return "fin", None
+                elif kind == "msg" and msg.get("type") == "register":
+                    self._enviar(p, {"type": "not_active", "primary": primario})   # que vuelva al primario
+        finally:
+            self.en_espera = False
+
+    def _reanudar(self, st):
+        """Carga el estado replicado y espera a que los peers se vuelvan a registrar aqui."""
+        if st.get("manifiesto") != self.huella_part:
+            raise RuntimeError("la particion del respaldo no coincide con la del primario: usar los mismos "
+                               "--dataset/--scheme/--alpha/--seed/--n-clients en ambos")
+        if self.huella and st.get("huella_datos") not in (None, self.huella):
+            raise RuntimeError("el dataset del respaldo no coincide con el del primario")
+        self.round_id = int(st["round"]) + 1        # la ronda en curso al caer el primario se pierde
+        self.version = int(st["version"])
+        self.modelo.set_params(transporte.desempaquetar(st["W"]), como_b(transporte.desempaquetar(st["b"])))
+        self.holder, self.agregador_previo = st.get("holder"), st.get("agregador_previo")
+        self.tiempos_ok.extend(st.get("tiempos_ok", []))
+        self.politica.cargar(st.get("politica"))
+        self.candidatos = set(st.get("candidatos", []))
+        self.peers = {p: {"host": d["host"], "port": d["port"], "pos": d["pos"], "listo": False}
+                      for p, d in st["peers"].items()}
+        self.repartido = True
+        self.al_dia = set()                         # nadie sabe que version tiene: el plan reenvia el modelo
+        self._hechas, self._seguidas = int(st.get("hechas", 0)), int(st.get("seguidas", 0))
+        self.tomo_control = self.round_id + 1
+        self.evento("resumed", detail=f"desde la ronda {self.round_id + 1}, modelo v{self.version}, "
+                    f"{self._hechas} rondas ya agregadas, ronda {self.round_id} perdida")
+        self._esperar(self.cfg.connect_timeout, hasta=lambda: all(d["listo"] for d in self.peers.values()))
+        faltan = sorted(p for p, d in self.peers.items() if not d["listo"])
+        if faltan:
+            self.evento("resume_partial", detail=f"no volvieron: {faltan}")
+
+    # ------------------------------------------------------------------ experimento
+    def ejecutar(self, estado=None):
+        """estado: orq_state replicado (respaldo que toma el control) o None (experimento nuevo)."""
+        cfg = self.cfg
+        self._hechas, self._seguidas = 0, 0
+        try:
+            if estado:
+                self._reanudar(estado)
+            else:
+                self.esperar_peers()
+                self.repartir()
+                self.verificar_conectividad()
+                self.evento("experiment_start", detail=f"{cfg.scheme}, {cfg.rounds} rondas, politica={cfg.policy}, "
+                            f"min_clients={cfg.min_clients}")
+                self._replicar()
+            hechas, seguidas = self._hechas, self._seguidas
             while hechas < cfg.rounds:
                 fila = self.ejecutar_ronda()
                 if fila["aggregated"]:
                     hechas, seguidas = hechas + 1, 0
+                    self._hechas, self._seguidas = hechas, seguidas
+                    self._replicar()
                     self._esperar(cfg.round_delay)
                     continue
                 seguidas += 1
+                self._hechas, self._seguidas = hechas, seguidas
+                self._replicar()
                 if seguidas > cfg.round_retries:
                     self.abortado = f"{seguidas} rondas fallidas seguidas: {fila['failed_reason']}"
                     self.evento("experiment_aborted", detail=self.abortado)
                     break
                 self.evento("round_retry", detail=f"reintento {seguidas}/{cfg.round_retries}")
                 self._esperar(cfg.retry_interval)
+        except _CaidaSimulada:
+            self.caido = True
+            self.abortado = f"caida simulada del orquestador en la ronda {self.round_id}"
+            self.evento("simulated_crash", detail="se cierran todas las sesiones sin avisar")
+            self.nodo.stop()
+        except KeyboardInterrupt:
+            # Ctrl+C. Con un respaldo conectado se comporta como una caida (sin 'fin') para que este
+            # tome el control; sin respaldo, se avisa a los peers como siempre.
+            self.abortado = f"interrumpido (Ctrl+C) en la ronda {self.round_id}"
+            if self.respaldos:
+                self.caido = True
+                self.evento("interrupted", detail=f"sin avisar: el respaldo {sorted(self.respaldos)} toma el control")
+                self.nodo.stop()
+            raise
         finally:
             self.evento("experiment_end", detail=self.abortado or "completado")
-            if self.nodo:
+            if self.nodo and not self.caido:
                 for p in self.nodo.conectados():
                     self._enviar(p, {"type": "fin", "reason": self.abortado or "completed"})
                 time.sleep(0.3)
@@ -457,4 +628,6 @@ class Orquestador:
             "total_time_s": round(self._t(), 3),
             "mean_round_time_s": float(np.mean([f["duration_s"] for f in fil])) if fil else None,
             "candidates": sorted(self.candidatos),
+            "orchestrator_id": self.mi_id,
+            "took_over_at_round": self.tomo_control,
         }

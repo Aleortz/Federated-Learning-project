@@ -69,6 +69,13 @@ class Loteria(Politica):
         disp = _candidatos(disponibles)
         return disp[int(self.rng.integers(len(disp)))]
 
+    def estado(self):
+        return {"rng": self.rng.bit_generator.state}         # el respaldo sigue la misma secuencia
+
+    def cargar(self, estado):
+        if estado and "rng" in estado:
+            self.rng.bit_generator.state = estado["rng"]
+
 
 class Fija(Politica):
     nombre = "fixed"
@@ -83,6 +90,13 @@ class Fija(Politica):
         if self.agregador not in disp:
             raise ValueError(f"el agregador fijo {self.agregador} no esta disponible")
         return self.agregador
+
+    def estado(self):
+        return {"agregador": self.agregador}
+
+    def cargar(self, estado):
+        if estado and estado.get("agregador"):
+            self.agregador = estado["agregador"]
 
 
 def crear_politica(nombre, seed=0, **kw):

@@ -1,6 +1,9 @@
 """FL semidescentralizado de extremo a extremo: orquestador + peers con sockets reales en 127.0.0.1."""
+import copy
 import csv
+import json
 import os
+import tempfile
 
 import pytest
 
@@ -47,3 +50,59 @@ def test_semi_caida_del_agregador_y_recuperacion(tmp_path, ds):
     assert siguiente["version"] == str(int(caida["version"]) + 1)                     # el modelo no avanzo en la caida
     traza = _filas(out, "policy_trace.csv")
     assert len(traza) == len(g)
+
+
+@pytest.mark.integration
+def test_semi_caida_del_orquestador_toma_el_control_el_respaldo(tmp_path, ds):
+    """El primario muere tras enviar el plan de la ronda 3; el respaldo (MASTER2) sigue con el mismo
+    modelo y la memoria del agente, y completa las rondas pedidas."""
+    cfg = _cfg(tmp_path, policy="bandit", rounds=5, round_timeout=3, run_name="semi_caida_orq")
+    resumen, out, _ = simular_semi(cfg, caida_orquestador=3, failover_s=1.5, graficos=False, dataset=ds)
+    prim = resumen["primary"]
+    assert prim["rounds_completed"] == 2 and "caida simulada" in prim["aborted"]
+    assert resumen["orchestrator_id"] == "MASTER2" and resumen["took_over_at_round"] == 4
+    assert resumen["rounds_completed"] == 3 and not resumen["aborted"]          # 2 + 3 = las 5 pedidas
+    assert resumen["final_test_accuracy"] > 0.80
+    g = _filas(out, "global_metrics.csv")
+    assert g[0]["round"] == "4" and g[0]["version"] == "3"       # la ronda 3 se perdio; sigue desde v2
+    assert int(g[0]["models_resent"]) == 3                       # reenvia el modelo a todos
+    eventos = [f["event"] for f in _filas(out, "events.csv")]
+    assert eventos.index("primary_lost") < eventos.index("takeover") < eventos.index("resumed")
+    # el agente conserva lo aprendido por el primario (PEER_1 y PEER_2 ya tenian visitas)
+    n0 = json.loads(_filas(out, "policy_trace.csv")[0]["N"])
+    assert n0["PEER_1"] > 0 and n0["PEER_2"] > 0
+
+
+@pytest.mark.integration
+def test_semi_respaldo_sale_sin_actuar_si_el_primario_termina(tmp_path, ds):
+    cfg = _cfg(tmp_path, policy="rr", rounds=2, run_name="semi_respaldo_ok")
+    from master_edge.run_orquestador import ejecutar_orquestador
+    import threading
+    from common.simulacion import claves_temporales, puerto_libre
+    from worker_node.peer import Peer
+    with tempfile.TemporaryDirectory() as kd:
+        ids = ["PEER_1", "PEER_2", "PEER_3"]
+        claves_temporales(kd, ["MASTER", "MASTER2"] + ids)
+        port, port_r, res, peers = puerto_libre(), puerto_libre(), {}, []
+        cfg_r = copy.copy(cfg)
+        cfg_r.run_name = "semi_respaldo_ok_r"
+        t = threading.Thread(target=lambda: res.update(r=ejecutar_orquestador(
+            cfg_r, kd, port_r, graficos=False, bind_host="127.0.0.1", dataset=ds, mi_id="MASTER2",
+            respaldo_de=("127.0.0.1", port), failover_s=1.0)), daemon=True)
+
+        def lanzar(orq):
+            t.start()
+            for p in ids:
+                peer = Peer(p, "127.0.0.1", port, puerto_libre(), "127.0.0.1", kd, dataset=ds, reconnect_s=0.5,
+                            bind_host="127.0.0.1", respaldo=("MASTER2", "127.0.0.1", port_r))
+                peers.append(peer.start())
+                threading.Thread(target=peer.run, daemon=True).start()
+        try:
+            resumen, _ = ejecutar_orquestador(cfg, kd, port, tras_arrancar=lanzar, graficos=False,
+                                              bind_host="127.0.0.1", dataset=ds)
+            t.join(timeout=30)
+        finally:
+            for p in peers:
+                p.stop()
+    assert resumen["rounds_completed"] == 2
+    assert res["r"][0]["backup_action"] == "fin" and res["r"][0]["attempts"] == 0

@@ -29,6 +29,11 @@ el nuevo agregador arranca con v = 0 ("lost"). Con momentum_handoff = reset siem
 El modelo global lo tiene cada peer (el ultimo `global` recibido). El round_plan solo trae
 `model` para el peer que se perdio el global anterior (caida, reingreso o ronda fallida).
 
+Orquestador de respaldo: el peer conoce una lista de orquestadores [MASTER, MASTER2]. Si pierde
+la sesion, prueba en ese orden; un respaldo inactivo contesta not_active y el peer lo deja y
+vuelve a intentar con el primario. Cuando el respaldo toma el control, lo acepta y el peer se
+registra ahi (con su particion: no hace falta repartir de nuevo).
+
 Todo el estado lo toca UN hilo (run()); los hilos de red solo encolan mensajes.
 """
 import logging
@@ -69,8 +74,10 @@ class Peer:
     def __init__(self, peer_id, orq_host, orq_port=config.PORT, listen_port=config.PORT, advertise="",
                  keydir=config.KEYDIR, dataset=None, csv=None, val_frac=0.10, test_frac=0.20,
                  seed=42, reconnect_s=config.RECONNECT_S, bind_host="0.0.0.0", sim_bw_mbps=None,
-                 sim_fallo_agregando=None, dataset_name="adult", hash_dim=datasets.HASH_DIM, max_rows=None):
+                 sim_fallo_agregando=None, dataset_name="adult", hash_dim=datasets.HASH_DIM, max_rows=None,
+                 respaldo=None):
         """
+        respaldo:             (id, host, port) del orquestador de respaldo, o None.
         sim_bw_mbps:          SOLO SIMULACION. Ancho de banda simulado (retardo bytes/bw antes de
                               transmitir datos); puede ser un callable ronda -> Mbps. None = red real.
         sim_fallo_agregando:  SOLO PRUEBAS. Funcion ronda -> bool: si devuelve True cuando este peer
@@ -79,7 +86,9 @@ class Peer:
         """
         self.id = peer_id
         self.log = logging.getLogger(f"peer.{peer_id}")
-        self.orq = (orq_host, orq_port)
+        self.orquestadores = [(ORQ, orq_host, orq_port)] + ([tuple(respaldo)] if respaldo else [])
+        self.ids_orq = {o[0] for o in self.orquestadores}
+        self.orq_id = None                                  # orquestador con el que hablo ahora
         self.ds = dataset or datasets.cargar(dataset_name, csv, val_frac, test_frac, seed, hash_dim, max_rows)
         self.n_classes = getattr(self.ds, "n_classes", 2)
         self.huella = self.ds.huella()
@@ -111,32 +120,46 @@ class Peer:
         self.nodo.stop()
 
     def _on_desc(self, peer_id, sentido):
-        if peer_id == ORQ:
-            self.log.warning("sesion con el orquestador perdida (%s)", sentido)
+        if peer_id == self.orq_id:
+            self.log.warning("sesion con el orquestador %s perdida (%s)", peer_id, sentido)
+
+    def _al_orq(self, msg):
+        oid = self.orq_id
+        if oid is None:
+            raise ConnectionError("sin orquestador")
+        self.nodo.send(oid, msg)
 
     def _mantener_control(self):
-        """Mantiene la sesion con el orquestador y se registra tras cada (re)conexion."""
+        """Mantiene la sesion con un orquestador (primario, si no el respaldo) y se registra tras
+        cada (re)conexion."""
         avisado = False
         while not self._fin.is_set():
-            if ORQ not in self.nodo.conectados():
-                try:
-                    self.nodo.conectar(ORQ, *self.orq)
-                    self._registrar()
-                    avisado = False
-                except (OSError, ConnectionError) as e:
+            if self.orq_id is None or self.orq_id not in self.nodo.conectados():
+                errores = []
+                for oid, host, port in self.orquestadores:
+                    try:
+                        self.nodo.conectar(oid, host, port)
+                        self.orq_id = oid
+                        self._registrar()
+                        avisado = False
+                        break
+                    except (OSError, ConnectionError) as e:
+                        errores.append(f"{oid} {host}:{port}: {e}")
+                else:
+                    self.orq_id = None
                     if not avisado:
-                        self.log.warning("orquestador %s:%s no disponible (%s); reintento cada %.0f s",
-                                         *self.orq, e, self.reconnect_s)
+                        self.log.warning("ningun orquestador disponible (%s); reintento cada %.1f s",
+                                         "; ".join(errores), self.reconnect_s)
                         avisado = True
             self._fin.wait(self.reconnect_s)
 
     def _registrar(self):
         host, port = self.nodo.direccion()
-        self.nodo.send(ORQ, {"type": "register", "data_fingerprint": self.huella,
+        self._al_orq({"type": "register", "data_fingerprint": self.huella,
                              "n_features": self.ds.n_features, "n_classes": self.n_classes,
                              "has_partition": self.entrenador is not None,
                              "listen_port": port, "host": host, "version": self.version})
-        self.log.info("registrado ante el orquestador (escucho en %s:%s)", host, port)
+        self.log.info("registrado ante el orquestador %s (escucho en %s:%s)", self.orq_id, host, port)
 
     # ------------------------------------------------------------------ bucle principal
     def run(self, max_idle=None):
@@ -157,14 +180,21 @@ class Peer:
 
     def _atender(self, origen, msg):
         tipo = msg.get("type")
+        es_orq = origen == self.orq_id
         try:
-            if origen == ORQ and tipo in ("partition", "partition_chunk"):
+            if tipo == "not_active" and origen in self.ids_orq:
+                # respaldo en espera: el primario sigue vivo (o aun no se declaro caido)
+                self.log.info("%s es respaldo inactivo; vuelvo a intentar con el primario", origen)
+                self.nodo.desconectar(origen)
+                if self.orq_id == origen:
+                    self.orq_id = None
+            elif es_orq and tipo in ("partition", "partition_chunk"):
                 self._on_particion(msg)
-            elif origen == ORQ and tipo == "probe":
+            elif es_orq and tipo == "probe":
                 res = self.nodo.probe(msg["targets"], mantener=True)
-                self.nodo.send(ORQ, {"type": "probe_result", **res})
+                self._al_orq({"type": "probe_result", **res})
                 self.log.info("probe: llego a %s, fallo %s", sorted(res["ok"]), res["fail"])
-            elif origen == ORQ and tipo == "round_plan":
+            elif es_orq and tipo == "round_plan":
                 self._on_plan(msg)
             elif tipo == "global":
                 self._on_global(origen, msg)
@@ -172,9 +202,9 @@ class Peer:
                 self.adelantados.setdefault(msg.get("round"), []).append((origen, msg))   # aun sin plan
             elif tipo == "state_handoff":
                 self.handoffs[msg.get("round")] = msg
-            elif origen == ORQ and tipo == "sync":
+            elif es_orq and tipo == "sync":
                 self.log.info("sync: ronda %s, version %s", msg.get("round"), msg.get("version"))
-            elif origen == ORQ and tipo == "fin":
+            elif es_orq and tipo == "fin":
                 self.log.info("el orquestador finalizo el experimento (%s)", msg.get("reason"))
                 self._fin.set()
                 return "fin"
@@ -193,7 +223,7 @@ class Peer:
         if not np.all(np.isin(idx, self.ds.train_idx)):
             raise ValueError("la particion incluye filas que no son de entrenamiento: rechazada")
         self.entrenador = EntrenadorLocal(*self.ds.subset(idx), n_classes=self.n_classes)
-        self.nodo.send(ORQ, {"type": "partition_ack", "n": p["n"], "hist": p["hist"]})
+        self._al_orq({"type": "partition_ack", "n": p["n"], "hist": p["hist"]})
         self.log.info("particion %s recibida: %d muestras, hist %s", p["scheme"], p["n"], p["hist"])
 
     def _on_global(self, origen, msg):
@@ -281,7 +311,7 @@ class Peer:
             self.log.warning("SIMULACION: el agregador de la ronda %d se cae (no agrega ni reporta)", rid)
             return
         antes = {t: self.nodo.contador.total(tipo=t) for t in TIPOS_DATOS}
-        self.nodo.permitir(set(plan["participants"]) | {ORQ})
+        self.nodo.permitir(set(plan["participants"]) | self.ids_orq)     # el respaldo puede tomar el control
         agg = RondaAgregador(rid, plan["version"], plan["participants"], self.ds.n_features, self.n_classes)
         extra = {}
         try:
@@ -296,7 +326,9 @@ class Peer:
                     origen, msg = self.q.get(timeout=min(0.2, max(0.01, fin - time.time())))
                 except queue.Empty:
                     continue
-                if msg.get("type") == "update":
+                if msg.get("type") == "update" and msg.get("round") not in (None, rid):
+                    self.adelantados.setdefault(msg.get("round"), []).append((origen, msg))   # de otra ronda
+                elif msg.get("type") == "update":
                     self._aceptar(agg, origen, msg, extra)
                 elif msg.get("type") == "fin":
                     self.q.put((origen, msg))
@@ -342,7 +374,7 @@ class Peer:
             rx_handoff = self.nodo.contador.total(direccion="rx", tipo="state_handoff")
             rep["bytes"]["state_handoff"] = rx_handoff - self._handoff_rx_contado
             self._handoff_rx_contado = rx_handoff
-            self.nodo.send(ORQ, rep)
+            self._al_orq(rep)
             self.log.info("ronda %d AGREGADA por mi: %d/%d updates -> v%s", rid, len(responded),
                           len(plan["participants"]), rep["version"])
         finally:

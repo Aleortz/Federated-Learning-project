@@ -197,7 +197,7 @@ Cada nodo necesita la pública de **todos** los demás, incluido MASTER (6 ident
 ```
 python -m common.keys --genkey ERICK                 # cada uno, solo la suya
 python -m common.keys --export erick.pub             # escribe "ERICK=04..." para compartir
-# se juntan los 6 archivos en claves_malla.txt (las públicas no son secretas)
+# se juntan los 6 archivos (7 con MASTER2) en claves_malla.txt (las públicas no son secretas)
 python -m common.keys --import claves_malla.txt      # en cada nodo; todo o nada si una línea está mal
 python -m common.keys --list                         # comparar huellas entre todos
 ```
@@ -213,6 +213,18 @@ Además, **todas** las PCs abren TCP 8080 en el firewall (antes solo el master),
 | Adult, logística (93 parámetros) | ~1.9 KB | ~0.5 KB | Sí |
 | AG News softmax-4 (8 196) | ~169 KB | ~44 KB | Solo en binario |
 | AG News + momento (handoff FedAvgM) | ~338 KB | ~87 KB | No: 2 trozos |
+
+### Orquestador de respaldo (MASTER2)
+
+Mensajes nuevos del plano de control, todos por el mismo canal cifrado y autenticado:
+
+| Mensaje | De → a | Contenido |
+|---|---|---|
+| `standby_hello` | MASTER2 → MASTER | "soy tu respaldo" |
+| `orq_state` | MASTER → MASTER2 | Tras cada ronda: ronda, versión, pesos (float64, sin pérdida), peers (IP, puerto, partición), candidatos, estado de la política, tiempos para `T_ref`, rondas hechas, hash de la partición y huella del dataset |
+| `not_active` | MASTER2 → peer | El respaldo aún no está activo: el peer se desconecta y vuelve a probar con MASTER |
+
+Cada peer recibe la lista `[MASTER, MASTER2]` (`--respaldo IP:PUERTO`). Al perder la sesión de control, prueba en ese orden y acepta los mensajes de control solo del orquestador con el que tiene sesión en ese momento. Durante una agregación, `permitir()` admite a los dos orquestadores, para que el `round_plan` del respaldo no se descarte si toma el control a mitad de ronda. MASTER2 se autentica con su propia clave ECDSA, que todos deben tener en `authorized.txt`. Un peer no puede hacerse pasar por orquestador. Uso y límites en `GUIA_SEMI.md`.
 
 ### Cambios en el modelo de amenazas
 

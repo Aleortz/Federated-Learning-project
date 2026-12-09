@@ -45,8 +45,9 @@
         <span class="notice-icon" aria-hidden="true">i</span>
         <p>
           <strong>Qué se ejecuta.</strong> El FL semidescentralizado completo: los 3 datasets, FedAvg, FedProx y
-          FedAvgM, y las políticas Round-Robin, Lotería, agente D-UCB y Fija (CenFL), en simulación local con
-          sockets reales y cifrado. Para la demo en las 5 PCs, el panel observa los resultados del orquestador real.
+          FedAvgM, y las políticas Round-Robin, Lotería, agente D-UCB y Fija (CenFL): en simulación local, o con el
+          orquestador y los peers reales de la demo en las 5 PCs lanzados desde aquí. Además: línea base tradicional,
+          grilla de experimentos y comparación de ejecuciones.
         </p>
       </div>
 
@@ -137,27 +138,47 @@
 
             <div class="run-mode-panel" data-run-panel="watch" hidden>
               <p class="run-control-copy">
-                Para la demo en las 5 PCs: abre este panel <strong>en la PC del orquestador</strong> y observa
-                la carpeta <code>results/&lt;run-name&gt;</code> mientras se escribe.
+                Demo en las 5 PCs con el orquestador y los peers <strong>reales</strong>. Cada uno abre este panel en su
+                PC y elige su rol. Dataset, método y política salen del formulario de abajo.
               </p>
-              <label class="field field-compact">
-                <span>Ejecución</span>
-                <input id="watch-run" type="text" maxlength="80" list="watch-options" placeholder="demo_revision" />
-                <datalist id="watch-options"></datalist>
-              </label>
-              <small id="watch-list-hint" class="field-hint">Puedes elegir una ejecución anterior o escribir el run-name antes de arrancar.</small>
-              <div class="command-block" aria-label="Comandos para la demo física">
-                <span>PC del orquestador:</span>
-                <code id="cmd-orq"></code>
-                <span>PC del orquestador, otra terminal:</span>
-                <code id="cmd-peer-host"></code>
-                <span>Cada una de las otras PCs:</span>
-                <code id="cmd-peer"></code>
+              <div class="role-options" role="radiogroup" aria-label="Rol de esta PC">
+                <label><input type="radio" name="watch-role" value="orq" checked /><span>Orquestador<small>PC de Bryan</small></span></label>
+                <label><input type="radio" name="watch-role" value="peer" /><span>Peer<small>las otras PCs</small></span></label>
+                <label><input type="radio" name="watch-role" value="observe" /><span>Solo observar<small>results/</small></span></label>
               </div>
-              <label class="field field-compact">
-                <span>IP del orquestador</span>
-                <input id="watch-ip" type="text" maxlength="40" value="&lt;IP_BRYAN&gt;" />
-              </label>
+              <p id="env-status" class="env-status">Comprobando claves y datos…</p>
+              <div class="field-grid field-grid-two compact-grid">
+                <label class="field field-compact" data-role-show="orq observe">
+                  <span>Run-name</span>
+                  <input id="watch-run" type="text" maxlength="80" list="watch-options" value="demo_revision" />
+                  <datalist id="watch-options"></datalist>
+                </label>
+                <label class="field field-compact" data-role-show="orq peer">
+                  <span id="watch-ip-label">IP de esta PC (LAN)</span>
+                  <input id="watch-ip" type="text" maxlength="40" value="" placeholder="192.168.1.50" />
+                </label>
+                <label class="field field-compact" data-role-show="orq peer">
+                  <span>Mi ID (el de mi clave)</span>
+                  <input id="watch-id" type="text" maxlength="19" list="key-options" placeholder="Erick" />
+                  <datalist id="key-options"></datalist>
+                </label>
+                <label class="drop-toggle field-compact" data-role-show="orq">
+                  <input id="watch-own-peer" type="checkbox" checked />
+                  <span>Lanzar también mi peer (puerto 8081)</span>
+                </label>
+              </div>
+              <small id="watch-list-hint" class="field-hint" data-role-show="orq observe">El orquestador espera a los peers hasta «Timeout de conexión» (sección 06).</small>
+              <details class="command-details">
+                <summary>Comandos equivalentes por consola</summary>
+                <div class="command-block" aria-label="Comandos para la demo física">
+                  <span>PC del orquestador:</span>
+                  <code id="cmd-orq"></code>
+                  <span>PC del orquestador, otra terminal:</span>
+                  <code id="cmd-peer-host"></code>
+                  <span>Cada una de las otras PCs:</span>
+                  <code id="cmd-peer"></code>
+                </div>
+              </details>
             </div>
 
             <div class="run-mode-panel" data-run-panel="cenfl" hidden>
@@ -193,6 +214,7 @@
             <div class="run-buttons">
               <button id="start-run-button" class="button button-primary" type="button" disabled>Iniciar ejecución</button>
             </div>
+            <div id="process-list" class="process-list" aria-live="polite"></div>
             <p id="run-message" class="run-message" role="status" aria-live="polite">
               Inicia el servidor local para habilitar las ejecuciones y el monitoreo.
             </p>
@@ -321,8 +343,118 @@
                 </ol>
               </section>
             </div>
+            <div class="final-grid">
+              <section class="live-panel" aria-labelledby="partition-title">
+                <div class="live-panel-heading">
+                  <h3 id="partition-title">Partición de datos por peer</h3>
+                  <span id="partition-label">—</span>
+                </div>
+                <div id="partition-view" class="partition-view">
+                  <p class="empty-state">Cada peer con su histograma de clases y su divergencia JS respecto del total.</p>
+                </div>
+              </section>
+              <section class="live-panel" aria-labelledby="final-title">
+                <div class="live-panel-heading">
+                  <h3 id="final-title">Modelo global final</h3>
+                  <span id="final-label">—</span>
+                </div>
+                <div id="final-view" class="final-view">
+                  <p class="empty-state">Al terminar: métricas en test, matriz de confusión y descarga del modelo.</p>
+                </div>
+              </section>
+            </div>
             <p id="live-data-error" class="live-data-error" role="status"></p>
           </section>
+        </div>
+      </section>
+
+      <section id="results-hub" class="live-monitor results-hub" aria-labelledby="results-title">
+        <div class="live-monitor-heading">
+          <div>
+            <p class="eyebrow">EXPERIMENTOS · RESULTADOS</p>
+            <h2 id="results-title">Resultados y comparación</h2>
+            <p>Compara ejecuciones guardadas, corre la línea base de aprendizaje tradicional, la grilla y la comparación sintética de políticas.</p>
+          </div>
+        </div>
+        <div class="run-mode-tabs results-tabs" role="tablist" aria-label="Resultados">
+          <button class="run-mode-tab is-active" type="button" role="tab" data-results-tab="compare" aria-selected="true">Comparar ejecuciones</button>
+          <button class="run-mode-tab" type="button" role="tab" data-results-tab="baseline" aria-selected="false">Aprendizaje tradicional</button>
+          <button class="run-mode-tab" type="button" role="tab" data-results-tab="grid" aria-selected="false">Grilla</button>
+          <button class="run-mode-tab" type="button" role="tab" data-results-tab="policies" aria-selected="false">Políticas (sintético)</button>
+        </div>
+
+        <div class="results-panel" data-results-panel="compare">
+          <div class="results-layout">
+            <div class="results-side">
+              <p class="run-control-copy">Elige hasta 8 ejecuciones de <code>results/</code> (simulaciones, demo física o CenFL).</p>
+              <div id="compare-list" class="compare-list"><p class="empty-state">Cargando ejecuciones…</p></div>
+              <div class="run-buttons">
+                <button id="compare-button" class="button button-primary" type="button">Comparar</button>
+                <button id="compare-refresh" class="button button-secondary button-small" type="button">Actualizar lista</button>
+              </div>
+            </div>
+            <div class="results-main">
+              <div id="compare-table" class="table-wrap"><p class="empty-state">La tabla comparativa aparecerá aquí.</p></div>
+              <div class="live-charts compare-charts">
+                <figure class="live-chart"><figcaption><h3>Accuracy por ronda</h3><span>Modelo global en test</span></figcaption><div id="compare-acc" class="chart-canvas"></div></figure>
+                <figure class="live-chart"><figcaption><h3>F1 macro por ronda</h3><span>Modelo global en test</span></figcaption><div id="compare-f1" class="chart-canvas"></div></figure>
+                <figure class="live-chart"><figcaption><h3>Duración de la ronda</h3><span>Segundos</span></figcaption><div id="compare-dur" class="chart-canvas"></div></figure>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="results-panel" data-results-panel="baseline" hidden>
+          <div class="results-layout">
+            <div class="results-side">
+              <p class="run-control-copy">Mismo modelo, preprocesamiento y splits que el FL, pero centralizado. Épocas = rondas × épocas locales.</p>
+              <div class="check-row" id="baseline-datasets"></div>
+              <div class="field-grid field-grid-two compact-grid">
+                <label class="field field-compact"><span>Épocas</span><input id="baseline-epochs" type="number" min="1" max="500" value="30" /></label>
+                <label class="field field-compact"><span>Semillas</span><input id="baseline-seeds" type="text" value="42" /></label>
+              </div>
+              <button class="button button-primary" type="button" data-experiment="baseline">Ejecutar línea base</button>
+              <div class="process-slot" data-process-slot="baseline"></div>
+            </div>
+            <div class="results-main">
+              <div id="baseline-table" class="table-wrap"><p class="empty-state">Sin resultados todavía.</p></div>
+              <div id="baseline-plots" class="plot-gallery"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="results-panel" data-results-panel="grid" hidden>
+          <div class="results-layout">
+            <div class="results-side">
+              <p class="run-control-copy">dataset × método × política × (IID + α 0.1/0.5/1.0). Una semilla de un dataset tarda de 3 a 20 minutos.</p>
+              <div class="check-row" id="grid-datasets"></div>
+              <div class="field-grid field-grid-two compact-grid">
+                <label class="field field-compact"><span>Semillas</span><input id="grid-seeds" type="text" value="42" /></label>
+                <label class="field field-compact"><span>Rondas</span><input id="grid-rounds" type="number" min="1" max="200" value="30" /></label>
+              </div>
+              <button class="button button-primary" type="button" data-experiment="grilla">Ejecutar grilla</button>
+              <div class="process-slot" data-process-slot="grilla"></div>
+            </div>
+            <div class="results-main">
+              <label class="field field-compact grid-select"><span>Grilla</span><select id="grid-select"></select></label>
+              <div id="grid-table" class="table-wrap"><p class="empty-state">No hay grillas en results/ todavía.</p></div>
+              <div id="grid-plots" class="plot-gallery"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="results-panel" data-results-panel="policies" hidden>
+          <div class="results-layout">
+            <div class="results-side">
+              <p class="run-control-copy">Round-Robin, Lotería, UCB1 y el agente D-UCB en un entorno de red sintético y dinámico (10 peers, 50 rondas, 20 semillas). Sin red real.</p>
+              <button class="button button-primary" type="button" data-experiment="politicas">Ejecutar comparación</button>
+              <div class="process-slot" data-process-slot="politicas"></div>
+            </div>
+            <div class="results-main">
+              <div id="policies-table" class="table-wrap"><p class="empty-state">Sin resultados todavía.</p></div>
+              <div id="policies-plots" class="plot-gallery"></div>
+            </div>
+          </div>
         </div>
       </section>
 

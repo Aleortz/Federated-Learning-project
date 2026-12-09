@@ -162,3 +162,47 @@ def test_semi_desde_el_dashboard_de_extremo_a_extremo(tmp_path, monkeypatch):
     vista = dash.snapshot()
     assert vista["run"]["mode"] == "watch" and vista["run"]["status"] == "completed"
     assert any(r["run"] == run_id for r in dash.list_results())
+
+
+# ---------------------------------------------------------------- conexiones: procesos y resultados
+from dashboard import conexiones as cx
+
+
+def test_args_del_orquestador_validan_la_config():
+    args = cx.args_orquestador({"n_clients": 5, "dataset": "bank", "method": "fedavgm", "policy": "bandit"}, "demo_1")
+    assert args[-2:] == ["--run-name", "demo_1"] and "--n-clients" in args and "fedavgm" in args
+    for config, run in (({"policy": "x"}, "r"), ({"comando": "rm"}, "r"), ({"n_clients": 5}, "../r")):
+        with pytest.raises(cx.ConexionError):
+            cx.args_orquestador(config, run)
+
+
+def test_args_del_peer_y_experimentos():
+    assert cx.args_peer({"id": "Erick", "master": "192.168.1.50", "dataset": "bank"})[:4] == ["--id", "Erick", "--master", "192.168.1.50"]
+    for malo in ({"id": "a b", "master": "1.2.3.4"}, {"id": "E", "master": "1.2.3.4; rm"}, {"id": "E", "master": "x", "dataset": "mnist"}):
+        with pytest.raises(cx.ConexionError):
+            cx.args_peer(malo)
+    assert "--seeds" in cx.args_experimento("grilla", {"datasets": ["bank"], "seeds": [1, 2]}, "/tmp/r")
+    with pytest.raises(cx.ConexionError):
+        cx.args_experimento("grilla", {"datasets": ["bank"], "out": "../fuera"}, "/tmp/r")
+    with pytest.raises(cx.ConexionError):
+        cx.lanzar("x", "shell", [], "/tmp/r")
+
+
+def test_descargas_solo_dentro_de_results(tmp_path):
+    (tmp_path / "run1" / "checkpoints").mkdir(parents=True)
+    (tmp_path / "run1" / "checkpoints" / "latest.npz").write_bytes(b"x")
+    assert cx.ruta_descarga(tmp_path, "run1", "checkpoints/latest.npz").name == "latest.npz"
+    for run, nombre in (("..", "summary.json"), ("run1", "../../etc/passwd"), ("run1", "keys/MASTER.key"), ("run1", "summary.json")):
+        with pytest.raises(cx.ConexionError):
+            cx.ruta_descarga(tmp_path, run, nombre)
+
+
+def test_particion_asocia_cada_fila_a_su_peer(tmp_path):
+    (tmp_path / "partition_statistics.csv").write_text(
+        "scheme,cliente,total,n_no,n_yes,pct_no,pct_yes,js_vs_global\n"
+        "noniid,cliente_1,10,9,1,90,10,0.1\nnoniid,cliente_2,20,5,15,25,75,0.3\n", encoding="utf-8")
+    eventos = [{"event": "partition_sent", "client": "Erick", "detail": "posicion 1, n=20"},
+               {"event": "partition_sent", "client": "BRYAN", "detail": "posicion 0, n=10"}]
+    p = cx.particion(tmp_path, eventos)
+    assert p["classes"] == ["no", "yes"] and [x["id"] for x in p["peers"]] == ["BRYAN", "Erick"]
+    assert p["peers"][1]["hist"] == [5, 15]

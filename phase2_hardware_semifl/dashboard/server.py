@@ -29,6 +29,7 @@ from common import data, datasets
 from common import fl_config as flc
 from common.fl_config import FLConfig
 from common.simulacion import simular
+from dashboard import conexiones as cx
 from worker_node.fl_worker import SimulacionCaida
 
 DASHBOARD_DIR = Path(__file__).resolve().parent
@@ -655,6 +656,9 @@ def snapshot():
         "trace": trace[-250:],
         "network": run["network"],
         "comm": _comm_totals(metrics) if semi else None,
+        "partition": cx.particion(RESULTS_DIR / run["id"], events) if run["id"] else None,
+        "has_model": bool(run["id"]) and (RESULTS_DIR / run["id"] / "checkpoints" / "latest.npz").is_file(),
+        "processes": cx.estado_procesos(),
         "data_error": read_error,
     }
 
@@ -668,6 +672,45 @@ def _sin_nan(value):
     if isinstance(value, (list, tuple)):
         return [_sin_nan(v) for v in value]
     return value
+
+
+def start_process(request):
+    """
+    Lanza un proceso real desde el panel:
+      {"kind": "orquestador", "config": {...FLConfig...}, "run_name": "demo_revision",
+       "peer": {"id": "BRYAN", "listen": 8081, "advertise": "<IP>"}}   (peer opcional: el de la PC del orquestador)
+      {"kind": "peer", "peer": {"id": "Erick", "master": "<IP>", "dataset": "bank"}}
+      {"kind": "baseline" | "grilla" | "politicas", "options": {...}}
+    """
+    if not isinstance(request, dict) or request.get("kind") not in cx.MODULOS:
+        raise RequestError(f"kind debe ser uno de {sorted(cx.MODULOS)}.")
+    kind = request["kind"]
+    lanzados = []
+    if kind == "orquestador":
+        run_name = request.get("run_name")
+        args = cx.args_orquestador(request.get("config"), run_name)
+        peer = request.get("peer")
+        peer_args = None
+        if peer:
+            ds = (request.get("config") or {}).get("dataset", "adult")
+            peer_args = cx.args_peer({**peer, "master": peer.get("advertise") or "127.0.0.1", "dataset": ds,
+                                      "listen": peer.get("listen", 8081)})
+        with _RUN_LOCK:
+            if _RUN["status"] in ("running", "watching"):
+                raise RuntimeError("Ya hay una ejecución en curso en el panel: detenla antes de lanzar el orquestador.")
+        lanzados.append(cx.lanzar("orquestador", "orquestador", args, RESULTS_DIR, {"run_name": run_name}))
+        if peer_args:
+            time.sleep(1.0)                                       # que el orquestador ya escuche
+            lanzados.append(cx.lanzar(f"peer_{peer['id']}", "peer", peer_args, RESULTS_DIR, {"id": peer["id"]}))
+        watch_run({"run": run_name})                              # el monitor sigue la ejecucion real
+    elif kind == "peer":
+        args = cx.args_peer(request.get("peer"))
+        pid = request["peer"]["id"]
+        lanzados.append(cx.lanzar(f"peer_{pid}", "peer", args, RESULTS_DIR, {"id": pid}))
+    else:
+        args = cx.args_experimento(kind, request.get("options"), RESULTS_DIR)
+        lanzados.append(cx.lanzar(kind, kind, args, RESULTS_DIR))
+    return {"started": lanzados}
 
 
 class DashboardHandler(SimpleHTTPRequestHandler):
@@ -684,8 +727,19 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         if urlsplit(self.path).path == "/api/status":
             self._send_json(200, snapshot())
             return
-        if urlsplit(self.path).path == "/api/results":
+        ruta = urlsplit(self.path).path
+        if ruta == "/api/results":
             self._send_json(200, {"results": list_results()})
+            return
+        if ruta == "/api/experiments":
+            self._send_json(200, cx.experimentos(RESULTS_DIR))
+            return
+        if ruta == "/api/environment":
+            self._send_json(200, {"ip": cx.ip_local(), "keys": cx.claves_locales(),
+                                  "datasets": {n: os.path.exists(datasets.ruta_por_defecto(n)) for n in datasets.NOMBRES}})
+            return
+        if ruta == "/api/download":
+            self._download()
             return
         if urlsplit(self.path).path.startswith("/api/"):
             self._send_json(404, {"error": "Ruta API no encontrada."})
@@ -694,7 +748,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         ruta = urlsplit(self.path).path
-        if ruta not in ("/api/runs", "/api/watch", "/api/watch/stop"):
+        if ruta not in ("/api/runs", "/api/watch", "/api/watch/stop", "/api/compare", "/api/process/start",
+                        "/api/process/stop"):
             self._send_json(404, {"error": "Ruta API no encontrada."})
             return
         if not self._is_local_request():
@@ -719,8 +774,21 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             if ruta == "/api/watch/stop":
                 self._send_json(200, {"stopped": stop_watch()})
                 return
+            if ruta == "/api/compare":
+                if not isinstance(request, dict):
+                    raise RequestError("La petición debe ser un objeto JSON.")
+                self._send_json(200, {"runs": cx.comparar(RESULTS_DIR, request.get("runs"))})
+                return
+            if ruta == "/api/process/start":
+                self._send_json(202, start_process(request))
+                return
+            if ruta == "/api/process/stop":
+                if not isinstance(request, dict) or not isinstance(request.get("name"), str):
+                    raise RequestError("Indica el proceso a detener.")
+                self._send_json(200, {"stopped": cx.detener(request["name"])})
+                return
             run_id, effective_round_delay = start_run(request)
-        except (UnicodeDecodeError, json.JSONDecodeError, RequestError) as error:
+        except (UnicodeDecodeError, json.JSONDecodeError, RequestError, cx.ConexionError) as error:
             self._send_json(400, {"error": str(error)})
             return
         except RuntimeError as error:
@@ -731,6 +799,25 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             "status": "running",
             "round_delay_effective": effective_round_delay,
         })
+
+    def _download(self):
+        from urllib.parse import parse_qs
+        q = parse_qs(urlsplit(self.path).query)
+        try:
+            path = cx.ruta_descarga(RESULTS_DIR, (q.get("run") or [""])[0], (q.get("file") or [""])[0])
+        except cx.ConexionError as error:
+            self._send_json(404, {"error": str(error)})
+            return
+        body = path.read_bytes()
+        tipo = {".png": "image/png", ".json": "application/json", ".csv": "text/csv; charset=utf-8"}.get(
+            path.suffix, "application/octet-stream")
+        self.send_response(200)
+        self.send_header("Content-Type", tipo)
+        self.send_header("Content-Length", str(len(body)))
+        if path.suffix != ".png":
+            self.send_header("Content-Disposition", f'attachment; filename="{path.name}"')
+        self.end_headers()
+        self.wfile.write(body)
 
     def _is_local_request(self):
         host = self.headers.get("Host", "").split(":")[0].lower()
@@ -770,6 +857,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("\nServidor del dashboard detenido.")
     finally:
+        cx.detener_todos()                         # no dejar orquestadores/peers huerfanos
         server.server_close()
 
 

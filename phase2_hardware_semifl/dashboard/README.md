@@ -1,6 +1,18 @@
 # Panel del FL semidescentralizado
 
-Panel local para configurar, ejecutar y observar el aprendizaje federado semidescentralizado. Lo inició Alejo como panel de diseño y monitor del CenFL; la versión 2 agrega la ejecución del semidescentralizado y la observación de la demo en las 5 PCs.
+Panel local para configurar, ejecutar y observar todo el proyecto desde el navegador. Lo inició Alejo como panel de diseño y monitor del CenFL; las versiones 2 y 3 lo conectan con todo el sistema:
+
+| Parte del proyecto | Cómo se usa desde el panel |
+|---|---|
+| FL semidescentralizado (simulación) | Pestaña «Semidescentralizado» |
+| Orquestador y peers **reales** (demo en las 5 PCs) | Pestaña «Demo física»: rol Orquestador o Peer → lanza `run_orquestador` / `run_peer` y muestra su log |
+| CenFL original | Pestaña «CenFL» (o política «Fija» con los datasets nuevos) |
+| 4 datasets, 3 métodos, 4 políticas, Dirichlet | Formulario (secciones 01 a 06) |
+| Partición por peer y modelo global final | Paneles «Partición de datos por peer» y «Modelo global final» (matriz de confusión y descarga del `.npz`) |
+| Comparar ejecuciones | «Resultados y comparación» → Comparar ejecuciones |
+| Aprendizaje tradicional | «Resultados y comparación» → Aprendizaje tradicional (`scripts/baseline_tradicional.py`) |
+| Grilla de experimentos | «Resultados y comparación» → Grilla (`scripts/grilla.py`) |
+| Comparación sintética de políticas | «Resultados y comparación» → Políticas (`scripts/sim_politicas.py`) |
 
 ## Abrir
 
@@ -17,7 +29,7 @@ Abre el navegador en `http://127.0.0.1:8765/`. El servicio solo escucha en `127.
 | Pestaña | Qué hace | Cuándo usarla |
 |---|---|---|
 | **Semidescentralizado** | Orquestador y N peers como hilos de este proceso, con sockets reales y canal cifrado en malla (`scripts/run_semi_local.simular_semi`). Toma el dataset, el método, la política y los hiperparámetros del formulario. | Demo en una sola laptop; plan B si falla la red |
-| **Demo física** | Observa `results/<run-name>/` mientras el orquestador real escribe sus CSV. También muestra los comandos para las 5 PCs, generados desde el formulario. | Demo en las 5 PCs: el panel corre **en la PC del orquestador** |
+| **Demo física** | Cada PC elige su rol. **Orquestador** (PC de Bryan): lanza `master_edge.run_orquestador` con la configuración del formulario (y, si se marca, su propio peer en el 8081) y el monitor sigue la ejecución real. **Peer** (las otras PCs): lanza `worker_node.run_peer` con su ID y la IP del orquestador. **Solo observar**: sigue `results/<run-name>/`. Cada proceso muestra su log y se puede detener. | Demo en las 5 PCs |
 | **CenFL** | El coordinador fijo original (Adult y FedAvg), con desconexión simulada de un worker | Referencia del CenFL de la fase anterior |
 
 Para correr el CenFL con los datasets nuevos, usa la política **Fija** en el modo Semidescentralizado: el agregador es siempre el mismo peer.
@@ -53,6 +65,12 @@ Para correr el CenFL con los datasets nuevos, usa la política **Fija** en el mo
 
 Cada ejecución queda en `results/dashboard_semi_<fecha>_<id>/` (o `results/<run-name>/` en la demo física), con los mismos CSV que la consola.
 
+### Procesos que lanza el panel
+
+Solo se lanzan módulos del proyecto (`run_orquestador`, `run_peer`, `baseline_tradicional`, `grilla`, `sim_politicas`) con argumentos validados; nunca una línea de comandos libre. Los logs quedan en `results/_dashboard_logs/`. Al cerrar el servidor con Ctrl+C se detienen los procesos que lanzó.
+
+Antes de la demo física cada PC necesita sus claves en malla (`common.keys --genkey/--export/--import`) y el puerto 8080 abierto; el panel avisa si faltan claves o datos.
+
 ## Formulario y exportación
 
 - **Los cambios se guardan en el navegador.** «Descargar JSON» exporta la configuración (`schema_version: 2`).
@@ -68,5 +86,11 @@ Cada ejecución queda en `results/dashboard_semi_<fecha>_<id>/` (o `results/<run
 | `POST` | `/api/runs` | `{"architecture": "semi", "config": {...}, "network": {...}}`. Sin `architecture`, ejecuta el CenFL original |
 | `POST` | `/api/watch` | `{"run": "<run-name>"}`: observar una carpeta de resultados |
 | `POST` | `/api/watch/stop` | Dejar de observar |
+| `POST` | `/api/process/start` | `{"kind": "orquestador", "config": {...}, "run_name": "...", "peer": {...}}`, `{"kind": "peer", "peer": {"id", "master", "dataset"}}` o `{"kind": "baseline" \| "grilla" \| "politicas", "options": {...}}` |
+| `POST` | `/api/process/stop` | `{"name": "orquestador" \| "peer_<ID>" \| ...}` |
+| `POST` | `/api/compare` | `{"runs": [...]}`: métricas finales y series por ronda de hasta 8 ejecuciones |
+| `GET` | `/api/experiments` | Línea base, grillas y comparación de políticas encontradas en `results/` |
+| `GET` | `/api/environment` | IP de LAN, claves locales (solo IDs) y datasets disponibles |
+| `GET` | `/api/download?run=&file=` | Descarga de `summary.json`, CSV, el modelo `checkpoints/latest.npz` o gráficas `plots/*.png` |
 
 Tests: `python -m pytest -q tests/test_dashboard_server.py`.

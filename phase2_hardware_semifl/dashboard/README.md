@@ -34,6 +34,17 @@ Abre el navegador en `http://127.0.0.1:8765/`. El servicio solo escucha en `127.
 
 Para correr el CenFL con los datasets nuevos, usa la política **Fija** en el modo Semidescentralizado: el agregador es siempre el mismo peer.
 
+### Quién configura y qué ve cada nodo (demo física)
+
+- **Solo el orquestador (Bryan) configura el experimento** con el formulario: dataset, IID o Dirichlet (α 0.1 / 0.5 / 1.0), método de agregación, política (y el peer de la política Fija), rondas, número de peers, hiperparámetros. El respaldo debe usar la misma configuración.
+- **Cada peer solo elige su rol, su ID, las IP y el mismo dataset.** Al repartir, el orquestador le envía `experiment_info` con toda la configuración y la distribución global de clases.
+- El panel **«Mi nodo»** de cada PC muestra:
+  - lo que eligió el orquestador;
+  - la **proporción** de sus datos: muestras y % del total, clases y % frente al global;
+  - su **calidad**: divergencia JS frente a la distribución global, desbalance, entropía de etiquetas y filas duplicadas;
+  - sus últimas rondas: si fue agregador y la accuracy local antes y después de entrenar.
+- El peer lo escribe en `results/peer_status/<ID>.json` de su PC.
+
 ### Escenario de red (solo en simulación)
 
 - **Red heterogénea:** cada peer recibe un ancho de banda log-uniforme entre `sim_bw_min` y `sim_bw_max` (sección 06), sorteado con la semilla.

@@ -2776,3 +2776,18 @@ code {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ---- Demo fisica: panel "Mi nodo" (config recibida y calidad de los datos locales) ---- */
+.peer-node { margin-top: 14px; padding: 14px; border: 1px solid var(--line, #ddd); border-radius: 10px; }
+.peer-node-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.peer-node-heading h4 { margin: 0; }
+.peer-node-heading span { font-size: 0.8rem; opacity: 0.75; }
+.peer-node h5 { margin: 12px 0 6px; font-size: 0.85rem; }
+.peer-node-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.peer-node-list { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 0.82rem; }
+.peer-node-list dt { opacity: 0.7; }
+.peer-node-list dd { margin: 0; font-variant-numeric: tabular-nums; }
+.peer-node-bars { display: grid; grid-template-columns: max-content 1fr; gap: 6px 10px; align-items: center;
+  margin-bottom: 10px; font-size: 0.78rem; }
+.peer-node-rounds { width: 100%; border-collapse: collapse; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.peer-node-rounds th, .peer-node-rounds td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line, #eee); }

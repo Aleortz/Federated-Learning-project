@@ -138,7 +138,7 @@
 
             <div class="run-mode-panel" data-run-panel="watch" hidden>
               <p class="run-control-copy">
-                Demo en las 5 PCs con el orquestador y los peers <strong>reales</strong>. Cada uno abre este panel en su
+                Demo en las PCs con el orquestador y los peers <strong>reales</strong>. Cada uno abre este panel en su
                 PC y elige su rol. Dataset, método y política salen del formulario de abajo.
               </p>
               <div class="role-options" role="radiogroup" aria-label="Rol de esta PC">
@@ -176,6 +176,16 @@
                   <span id="watch-own-peer-label">Lanzar también mi peer (puerto 8081)</span>
                 </label>
               </div>
+              <section class="peer-node" data-role-show="orq peer backup" aria-labelledby="peer-node-title">
+                <div class="peer-node-heading">
+                  <h4 id="peer-node-title">Mi nodo</h4>
+                  <span id="peer-node-phase">—</span>
+                </div>
+                <div id="peer-node-view">
+                  <p class="empty-state">Al conectar tu peer verás aquí la configuración que eligió el orquestador
+                    y la proporción y calidad de TUS datos.</p>
+                </div>
+              </section>
               <small id="watch-list-hint" class="field-hint" data-role-show="orq observe">El orquestador espera a los peers hasta «Timeout de conexión» (sección 06).</small>
               <details class="command-details">
                 <summary>Comandos equivalentes por consola</summary>
@@ -520,8 +530,8 @@
                 <label class="mode-option">
                   <input type="radio" name="execution_mode" value="physical" />
                   <span class="mode-option-copy">
-                    <strong>5 PCs físicas</strong>
-                    <small>5 peers · 30 rondas</small>
+                    <strong>PCs físicas</strong>
+                    <small>6 peers · 20 rondas (ajustable)</small>
                   </span>
                   <span class="radio-mark" aria-hidden="true"></span>
                 </label>
@@ -533,7 +543,7 @@
               <label class="field">
                 <span>Peers <span class="field-unit">n_clients</span></span>
                 <input name="n_clients" type="number" min="2" max="20" step="1" value="10" required />
-                <small class="field-hint">Simulación: 10 · Físico: 5</small>
+                <small class="field-hint">Simulación: 10 · Físico: uno por PC (6)</small>
               </label>
               <label class="field">
                 <span>Rondas <span class="field-unit">rounds</span></span>
@@ -767,6 +777,11 @@
                   <option value="fixed">Fija · CenFL de referencia</option>
                 </select>
                 <small class="field-hint">Solo el agente aprende de la recompensa; Fija = CenFL (siempre el mismo peer)</small>
+              </label>
+              <label class="field" id="fixed-fields">
+                <span>Peer agregador fijo <span class="field-unit">fixed_aggregator</span></span>
+                <input name="fixed_aggregator" type="text" maxlength="19" value="" placeholder="vacío = el primero por ID" />
+                <small class="field-hint">Solo con la política Fija. ID exacto (p. ej. BRYAN, Erick; en simulación PEER_1)</small>
               </label>
             </div>
             <div id="bandit-fields" class="dependent-fields">

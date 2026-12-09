@@ -106,3 +106,42 @@ def test_semi_respaldo_sale_sin_actuar_si_el_primario_termina(tmp_path, ds):
                 p.stop()
     assert resumen["rounds_completed"] == 2
     assert res["r"][0]["backup_action"] == "fin" and res["r"][0]["attempts"] == 0
+
+
+@pytest.mark.integration
+def test_semi_politica_fija_con_agregador_elegido(tmp_path, ds):
+    cfg = _cfg(tmp_path, policy="fixed", fixed_aggregator="PEER_2", rounds=2, run_name="semi_fija")
+    resumen, _, _ = simular_semi(cfg, graficos=False, dataset=ds)
+    assert resumen["aggregator_counts"] == {"PEER_2": 2}
+    # un peer fijo que no existe: rondas fallidas y aborto controlado (no excepcion)
+    cfg = _cfg(tmp_path, policy="fixed", fixed_aggregator="NO_EXISTE", rounds=2, round_retries=0, run_name="semi_fija_mal")
+    resumen, _, _ = simular_semi(cfg, graficos=False, dataset=ds)
+    assert resumen["rounds_completed"] == 0 and "no pudo elegir" in resumen["aborted"]
+
+
+def test_calidad_local_de_los_datos_del_peer():
+    import numpy as np
+    from worker_node.peer import calidad_local
+    X = np.array([[0, 1], [0, 1], [1, 0], [1, 1]], dtype=float)
+    q = calidad_local(X, np.array([0, 0, 0, 1]), 2, ["a", "b"], global_hist=[50, 50], n_total=100)
+    assert q["n"] == 4 and q["hist"] == [3, 1] and q["share"] == 0.04 and q["imbalance_ratio"] == 3.0
+    assert q["duplicates"] == 1 and 0 < q["js_vs_global"] < 1 and 0 < q["label_entropy"] < 1
+    q = calidad_local(X, np.array([0, 0, 0, 0]), 2, ["a", "b"], global_hist=[50, 50])
+    assert q["classes_missing"] == ["b"] and q["imbalance_ratio"] is None and q["label_entropy"] == 0.0
+
+
+@pytest.mark.integration
+def test_semi_cada_peer_conoce_la_config_y_la_calidad_de_sus_datos(tmp_path, ds):
+    cfg = _cfg(tmp_path, policy="bandit", method="fedprox", scheme="noniid", alpha=0.5, rounds=2,
+               run_name="semi_estado", min_js=0)
+    simular_semi(cfg, graficos=False, dataset=ds, estado_dir=str(tmp_path / "peer_status"))
+    total = 0
+    for p in ("PEER_1", "PEER_2", "PEER_3"):
+        with open(tmp_path / "peer_status" / f"{p}.json", encoding="utf-8") as f:
+            e = json.load(f)
+        ex, q = e["experiment"], e["quality"]
+        assert (ex["scheme"], ex["alpha"], ex["method"], ex["policy"]) == ("noniid", 0.5, "fedprox", "bandit")
+        assert q["n"] == sum(q["hist"]) and "js_vs_global" in q and len(e["rounds"]) == 2
+        assert e["phase"].startswith("terminado")
+        total += q["share"]
+    assert abs(total - 1.0) < 1e-3                    # las proporciones de los peers suman el 100 %

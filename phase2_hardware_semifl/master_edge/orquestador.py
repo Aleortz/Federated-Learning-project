@@ -223,6 +223,7 @@ class Orquestador:
                 self.evento("late_join", p, f"particion {libres[0]}")
             if msg.get("has_partition"):
                 d["listo"] = True
+                self._enviar_info(p)                   # reconexion o respaldo: que el peer sepa la config
             else:
                 self._enviar_particion(p)
             if msg.get("version") != self.version:
@@ -233,6 +234,28 @@ class Orquestador:
         pos = self.peers[p]["pos"]
         enviar_particion(self.nodo, p, self.manifiesto, self.manifiesto["clients"][pos], pos)
         self.evento("partition_sent", p, f"posicion {pos}, n={self.manifiesto['clients'][pos]['n']}")
+        self._enviar_info(p)
+
+    def info_experimento(self):
+        """Lo que el peer necesita para mostrar la configuracion y la calidad de SUS datos."""
+        cfg = self.cfg
+        hists = [c["hist"] for c in self.manifiesto["clients"].values()]
+        glob = [int(sum(h[k] for h in hists)) for k in range(len(hists[0]))] if hists else []
+        return {"type": "experiment_info", "run": cfg.nombre, "orchestrator": self.mi_id, "dataset": cfg.dataset,
+                "scheme": cfg.scheme, "alpha": cfg.alpha if cfg.scheme == "noniid" else None,
+                "method": cfg.method, "mu": cfg.mu if cfg.method == "fedprox" else None,
+                "server_momentum": cfg.server_momentum if cfg.method == "fedavgm" else None,
+                "policy": cfg.policy, "fixed_aggregator": getattr(cfg, "fixed_aggregator", "") or None,
+                "rounds": cfg.rounds, "n_clients": cfg.n_clients, "min_clients": cfg.min_clients,
+                "local_epochs": cfg.local_epochs, "batch_size": cfg.batch_size, "lr": cfg.lr, "seed": cfg.seed,
+                "class_names": list(self.manifiesto.get("class_names") or []), "global_hist": glob,
+                "n_total": int(sum(glob))}
+
+    def _enviar_info(self, p):
+        try:
+            self.nodo.send(p, self.info_experimento())
+        except (OSError, ConnectionError, KeyError, IndexError) as e:
+            self.evento("send_failed", p, f"experiment_info: {e}")
 
     def _on_ack(self, p, msg):
         d = self.peers.get(p)
@@ -312,7 +335,12 @@ class Orquestador:
             self.evento("round_failed", detail=fila["failed_reason"], round_id=rid)
             return self._cerrar(fila, t0)
 
-        a = self.politica.seleccionar(disponibles, {})
+        try:
+            a = self.politica.seleccionar(disponibles, {})
+        except ValueError as e:                     # p. ej. politica fija con su peer caido o mal escrito
+            fila["failed_reason"] = f"la politica no pudo elegir: {e}"
+            self.evento("round_failed", detail=fila["failed_reason"], round_id=rid)
+            return self._cerrar(fila, t0)
         fila.update(aggregator=a, aggregator_changed=int(self.agregador_previo not in (None, a)))
         ctrl_antes = self.nodo.contador.total()
         plan = {"type": "round_plan", "round": rid, "version": self.version, "aggregator": a,

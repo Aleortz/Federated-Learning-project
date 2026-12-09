@@ -8,6 +8,7 @@ La configuracion de red/seguridad (IP, puerto, carpeta de claves) vive en
 common/config.py y no se duplica aqui.
 """
 import argparse
+import re
 import dataclasses
 import json
 import os
@@ -59,6 +60,7 @@ class FLConfig:
     bandit_gamma: float = 0.95         # D-UCB: olvido del pasado (memoria ~ 1/(1-gamma) rondas; 1 = UCB1)
     reward_beta: float = 0.1           # peso de la equidad f_t en la recompensa (0 = sin equidad)
     reward_tref: float = 0.0           # normalizador T_ref (s); 0 = automatico: 4 x mediana de las rondas recientes
+    fixed_aggregator: str = ""         # politica fixed: ID del peer que agrega siempre; vacio = el primero por ID
     # ---- metodo de agregacion ----
     method: str = "fedavg"             # fedavg | fedprox | fedavgm
     mu: float = 0.01                   # FedProx: peso del termino proximal
@@ -94,6 +96,8 @@ class FLConfig:
             err.append("optimizer: solo 'sgd'")
         if self.alpha <= 0:
             err.append("alpha debe ser > 0")
+        if self.fixed_aggregator and not re.fullmatch(r"[A-Za-z0-9_]{1,19}", self.fixed_aggregator):
+            err.append("fixed_aggregator: ID invalido (1 a 19 letras, numeros o _)")
         if not (0 < self.val_frac < 1 and 0 < self.test_frac < 1 and self.val_frac + self.test_frac < 0.9):
             err.append("val_frac y test_frac deben estar en (0,1) y sumar menos de 0.9")
         for campo in ("round_timeout", "connect_timeout", "partition_timeout", "retry_interval",

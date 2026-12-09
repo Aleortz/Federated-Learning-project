@@ -120,4 +120,6 @@ def desde_config(cfg, **kw):
     """Politica a partir de FLConfig (campos policy, seed, bandit_c, bandit_gamma)."""
     if cfg.policy == "bandit":
         kw = {"c": cfg.bandit_c, "gamma": cfg.bandit_gamma, **kw}
+    if cfg.policy == "fixed" and getattr(cfg, "fixed_aggregator", ""):
+        kw = {"agregador": cfg.fixed_aggregator, **kw}
     return crear_politica(cfg.policy, cfg.seed, **kw)

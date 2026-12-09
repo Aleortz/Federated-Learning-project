@@ -97,7 +97,7 @@ SEMI_NUMBER_FIELDS = {
 }
 SEMI_INTEGER_FIELDS = {"n_clients", "rounds", "min_clients", "local_epochs", "batch_size", "seed",
                        "min_partition_size", "round_retries", "hash_dim", "max_rows"}
-SEMI_TEXT_FIELDS = {"dataset", "method", "policy", "scheme", "momentum_handoff"}
+SEMI_TEXT_FIELDS = {"dataset", "method", "policy", "scheme", "momentum_handoff", "fixed_aggregator"}
 SEMI_REQUIRED = {"dataset", "method", "policy", "n_clients", "rounds"}
 NETWORK_FIELDS = {"heterogeneo", "bw_min", "bw_max", "degradar", "fallo_agregador"}
 MAX_SEMI_PEERS = 12
@@ -748,6 +748,11 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return
         if ruta == "/api/experiments":
             self._send_json(200, cx.experimentos(RESULTS_DIR))
+            return
+        if ruta == "/api/peer_status":
+            from urllib.parse import parse_qs
+            pid = (parse_qs(urlsplit(self.path).query).get("id") or [""])[0]
+            self._send_json(200, cx.estado_peer(RESULTS_DIR, pid))
             return
         if ruta == "/api/environment":
             self._send_json(200, {"ip": cx.ip_local(), "keys": cx.claves_locales(),

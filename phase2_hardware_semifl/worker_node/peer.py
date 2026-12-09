@@ -36,7 +36,9 @@ registra ahi (con su particion: no hace falta repartir de nuevo).
 
 Todo el estado lo toca UN hilo (run()); los hilos de red solo encolan mensajes.
 """
+import json
 import logging
+import os
 import queue
 import threading
 import time
@@ -53,6 +55,41 @@ from worker_node.receptor import EnsambladorParticion
 
 ORQ = config.MASTER_ID
 TIPOS_DATOS = ("update", "global", "handshake", "ack", "state_handoff")
+
+
+def calidad_local(X, y, n_classes, class_names=None, global_hist=None, n_total=None):
+    """
+    Proporcion y calidad de los datos LOCALES de un peer (lo muestra su dashboard):
+    n y % del total, histograma y % por clase, clases presentes/ausentes, desbalance
+    (clase mayor / clase menor presente), entropia normalizada de etiquetas, divergencia
+    JS respecto de la distribucion global (0 = igual al total, 1 = disjunta) y filas duplicadas.
+    """
+    from common.metrics import jensen_shannon
+    y = np.asarray(y).astype(int)
+    hist = np.bincount(y, minlength=n_classes)[:n_classes].astype(int)
+    n = int(hist.sum())
+    pct = (hist / n).tolist() if n else [0.0] * n_classes
+    nombres = list(class_names or [str(k) for k in range(n_classes)])
+    presentes = [nombres[k] for k in range(n_classes) if hist[k] > 0]
+    nz = hist[hist > 0]
+    p = nz / nz.sum() if nz.size else nz
+    entropia = max(0.0, float(-(p * np.log(p)).sum() / np.log(n_classes))) if nz.size and n_classes > 1 else 0.0
+    out = {"n": n, "hist": hist.tolist(), "pct": [round(v, 4) for v in pct], "class_names": nombres,
+           "classes_present": presentes, "classes_missing": [c for c in nombres if c not in presentes],
+           # clase mayor / clase menor; None si falta alguna clase (desbalance infinito)
+           "imbalance_ratio": round(float(nz.max() / nz.min()), 2) if nz.size == n_classes else None,
+           "label_entropy": round(entropia, 4), "n_features": int(X.shape[1]) if X is not None else None}
+    if global_hist is not None and sum(global_hist) > 0:
+        g = np.asarray(global_hist, dtype=float)
+        out["share"] = round(n / float(n_total or g.sum()), 4)
+        out["global_pct"] = [round(v, 4) for v in (g / g.sum()).tolist()]
+        out["js_vs_global"] = round(float(jensen_shannon(hist, g)), 4) if n else None
+    if X is not None and n and X.shape[1] <= 500:           # duplicados: barato en los tabulares
+        Xd = np.ascontiguousarray(np.asarray(X, dtype=np.float32))
+        unicas = np.unique(Xd.view(np.dtype((np.void, Xd.dtype.itemsize * Xd.shape[1]))).ravel()).size
+        out["duplicates"] = int(n - unicas)
+        out["duplicates_pct"] = round((n - unicas) / n, 4)
+    return out
 
 
 def fallo_una_vez(desde_ronda):
@@ -75,8 +112,11 @@ class Peer:
                  keydir=config.KEYDIR, dataset=None, csv=None, val_frac=0.10, test_frac=0.20,
                  seed=42, reconnect_s=config.RECONNECT_S, bind_host="0.0.0.0", sim_bw_mbps=None,
                  sim_fallo_agregando=None, dataset_name="adult", hash_dim=datasets.HASH_DIM, max_rows=None,
-                 respaldo=None):
+                 respaldo=None, estado_dir=None):
         """
+        estado_dir:           carpeta donde se escribe <ID>.json con la configuracion recibida, la calidad
+                              de los datos locales y las metricas por ronda (lo lee el dashboard del peer).
+                              None = no se escribe.
         respaldo:             (id, host, port) del orquestador de respaldo, o None.
         sim_bw_mbps:          SOLO SIMULACION. Ancho de banda simulado (retardo bytes/bw antes de
                               transmitir datos); puede ser un callable ronda -> Mbps. None = red real.
@@ -90,6 +130,7 @@ class Peer:
         self.ids_orq = {o[0] for o in self.orquestadores}
         self.orq_id = None                                  # orquestador con el que hablo ahora
         self.ds = dataset or datasets.cargar(dataset_name, csv, val_frac, test_frac, seed, hash_dim, max_rows)
+        self.ds_nombre = dataset_name
         self.n_classes = getattr(self.ds, "n_classes", 2)
         self.huella = self.ds.huella()
         self.reconnect_s = reconnect_s
@@ -106,6 +147,10 @@ class Peer:
         self.servidor, self.estado_version = None, None      # agregador con estado (FedAvgM) y version que produjo
         self._handoff_rx_contado = 0                         # bytes de state_handoff ya atribuidos a una ronda
         self.ultimo_plan = 0
+        self.estado_ruta = os.path.join(estado_dir, f"{peer_id}.json") if estado_dir else None
+        self.info, self.particion, self.calidad, self.historial = None, None, None, []
+        self.fase = "conectando"
+        self._idx_local = None
         self._fin = threading.Event()
         self._registrar_ya = threading.Event()
 
@@ -153,6 +198,31 @@ class Peer:
                         avisado = True
             self._fin.wait(self.reconnect_s)
 
+    # ------------------------------------------------------------------ estado para el dashboard
+    def _escribir_estado(self):
+        if not self.estado_ruta:
+            return
+        est = {"id": self.id, "updated": time.strftime("%Y-%m-%d %H:%M:%S"), "phase": self.fase,
+               "orchestrator": self.orq_id, "dataset": self.ds_nombre, "experiment": self.info,
+               "partition": self.particion, "quality": self.calidad, "model_version": self.version,
+               "rounds": self.historial[-200:]}
+        try:
+            os.makedirs(os.path.dirname(self.estado_ruta), exist_ok=True)
+            tmp = self.estado_ruta + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(est, f, default=float)
+            os.replace(tmp, self.estado_ruta)
+        except OSError as e:
+            self.log.warning("no pude escribir %s: %s", self.estado_ruta, e)
+
+    def _recalcular_calidad(self):
+        if self._idx_local is None:
+            return
+        X, y = self.ds.subset(self._idx_local)
+        info = self.info or {}
+        self.calidad = calidad_local(X, y, self.n_classes, info.get("class_names") or (self.particion or {}).get(
+            "class_names"), info.get("global_hist"), info.get("n_total"))
+
     def _registrar(self):
         host, port = self.nodo.direccion()
         self._al_orq({"type": "register", "data_fingerprint": self.huella,
@@ -160,6 +230,8 @@ class Peer:
                              "has_partition": self.entrenador is not None,
                              "listen_port": port, "host": host, "version": self.version})
         self.log.info("registrado ante el orquestador %s (escucho en %s:%s)", self.orq_id, host, port)
+        self.fase = "registrado" if self.entrenador is None else "entrenando"
+        self._escribir_estado()
 
     # ------------------------------------------------------------------ bucle principal
     def run(self, max_idle=None):
@@ -188,6 +260,10 @@ class Peer:
                 self.nodo.desconectar(origen)
                 if self.orq_id == origen:
                     self.orq_id = None
+            elif es_orq and tipo == "experiment_info":
+                self.info = {k: v for k, v in msg.items() if k != "type"}
+                self._recalcular_calidad()
+                self._escribir_estado()
             elif es_orq and tipo in ("partition", "partition_chunk"):
                 self._on_particion(msg)
             elif es_orq and tipo == "probe":
@@ -206,6 +282,8 @@ class Peer:
                 self.log.info("sync: ronda %s, version %s", msg.get("round"), msg.get("version"))
             elif es_orq and tipo == "fin":
                 self.log.info("el orquestador finalizo el experimento (%s)", msg.get("reason"))
+                self.fase = f"terminado ({msg.get('reason')})"
+                self._escribir_estado()
                 self._fin.set()
                 return "fin"
         except (ValueError, KeyError, TypeError) as e:
@@ -223,6 +301,12 @@ class Peer:
         if not np.all(np.isin(idx, self.ds.train_idx)):
             raise ValueError("la particion incluye filas que no son de entrenamiento: rechazada")
         self.entrenador = EntrenadorLocal(*self.ds.subset(idx), n_classes=self.n_classes)
+        self._idx_local = idx
+        self.particion = {"scheme": p.get("scheme"), "alpha": p.get("alpha"), "position": p.get("client"),
+                          "n": p["n"], "hist": p["hist"], "class_names": p.get("class_names")}
+        self.fase = "particion recibida"
+        self._recalcular_calidad()
+        self._escribir_estado()
         self._al_orq({"type": "partition_ack", "n": p["n"], "hist": p["hist"]})
         self.log.info("particion %s recibida: %d muestras, hist %s", p["scheme"], p["n"], p["hist"])
 
@@ -269,6 +353,14 @@ class Peer:
         res = self.entrenador.ronda(W, b, hp["local_epochs"], hp["batch_size"], hp["lr"], hp["l2"],
                                     seed=hp["seed"] + plan["participants"].index(self.id),
                                     mu=float(hp.get("mu", 0.0)))         # mu > 0 solo con FedProx
+        m = res["metrics"]
+        self.fase = "entrenando"
+        self.historial.append({"round": plan["round"], "version": plan["version"], "aggregator": plan["aggregator"],
+                               "role": "agregador" if plan["aggregator"] == self.id else "participante",
+                               "n": res["n"], "train_time_s": round(res["train_time_s"], 4),
+                               **{k: (round(float(m[k]), 5) if m.get(k) is not None else None)
+                                  for k in ("train_loss", "acc_before", "acc_after", "f1_after")}})
+        self._escribir_estado()
         return {"type": "update", "round": plan["round"], "version": plan["version"], "n": res["n"],
                 "W": transporte.empaquetar(res["W"]), "b": transporte.empaquetar(res["b"]),
                 "metrics": res["metrics"], "train_time_s": res["train_time_s"]}

@@ -90,6 +90,7 @@
     seed: 42,
     scheme: 'noniid',
     alpha: 0.5,
+    fixed_aggregator: '',
     val_frac: 0.1,
     test_frac: 0.2,
     min_js: 0,
@@ -209,6 +210,7 @@
     document.getElementById('fedprox-fields').hidden = config.method !== 'fedprox';
     document.getElementById('fedavgm-fields').hidden = config.method !== 'fedavgm';
     document.getElementById('bandit-fields').hidden = config.policy !== 'bandit';
+    document.getElementById('fixed-fields').hidden = config.policy !== 'fixed';
     document.querySelectorAll('.simulation-only').forEach((element) => {
       element.hidden = config.execution_mode !== 'simulation';
     });
@@ -319,7 +321,7 @@
       validationMessage.textContent = `Revisa ${invalidControls[0].name}: el valor está fuera del rango permitido.`;
     }
 
-    const modeNames = { simulation: 'Simulación local', physical: '5 PCs físicas' };
+    const modeNames = { simulation: 'Simulación local', physical: 'PCs físicas' };
     const datasetNames = DATASET_NAMES;
     const methodNames = METHOD_NAMES;
     const policyNames = POLICY_NAMES;
@@ -535,7 +537,8 @@
   const SEMI_FIELDS = ['dataset', 'method', 'policy', 'scheme', 'alpha', 'n_clients', 'rounds', 'min_clients',
     'local_epochs', 'batch_size', 'lr', 'l2', 'seed', 'val_frac', 'test_frac', 'min_partition_size', 'min_js',
     'round_timeout', 'connect_timeout', 'round_retries', 'retry_interval', 'round_delay', 'mu', 'server_momentum',
-    'server_lr', 'momentum_handoff', 'handoff_timeout', 'bandit_c', 'bandit_gamma', 'reward_beta', 'hash_dim'];
+    'server_lr', 'momentum_handoff', 'handoff_timeout', 'bandit_c', 'bandit_gamma', 'reward_beta', 'hash_dim',
+    'fixed_aggregator'];
 
   function semiNetwork(config) {
     const degrade = document.getElementById('net-degrade-on').checked;
@@ -571,7 +574,7 @@
   const ORQ_FIELDS = ['n_clients', 'rounds', 'min_clients', 'local_epochs', 'batch_size', 'lr', 'l2', 'seed', 'scheme',
     'alpha', 'min_js', 'min_partition_size', 'round_timeout', 'connect_timeout', 'round_retries', 'retry_interval',
     'round_delay', 'dataset', 'method', 'policy', 'mu', 'server_momentum', 'server_lr', 'momentum_handoff',
-    'handoff_timeout', 'bandit_c', 'bandit_gamma', 'reward_beta', 'hash_dim'];
+    'handoff_timeout', 'bandit_c', 'bandit_gamma', 'reward_beta', 'hash_dim', 'fixed_aggregator'];
   let lastProcesses = [];
   let envIp = '';
 
@@ -1485,6 +1488,72 @@
     view.append(legend);
   }
 
+  const pctNodo = (v, d = 1) => (Number.isFinite(v) ? `${(100 * v).toFixed(d)}%` : '—');
+
+  function renderPeerNode(est) {
+    const view = document.getElementById('peer-node-view');
+    const phase = document.getElementById('peer-node-phase');
+    if (!est) {
+      phase.textContent = '—';
+      view.innerHTML = '<p class="empty-state">Al conectar tu peer verás aquí la configuración que eligió el orquestador'
+        + ' y la proporción y calidad de TUS datos.</p>';
+      return;
+    }
+    phase.textContent = `${est.phase || '—'} · orquestador ${est.orchestrator || '—'} · modelo v${est.model_version ?? '—'}`;
+    const ex = est.experiment || {};
+    const q = est.quality || {};
+    const metodo = METHOD_NAMES[ex.method] || ex.method || '—';
+    const extraMetodo = ex.method === 'fedprox' ? ` (μ ${ex.mu})` : (ex.method === 'fedavgm' ? ` (β ${ex.server_momentum})` : '');
+    const politica = (POLICY_NAMES[ex.policy] || ex.policy || '—') + (ex.fixed_aggregator ? ` → ${ex.fixed_aggregator}` : '');
+    const conf = ex.policy ? [
+      ['Experimento', ex.run], ['Dataset', DATASET_NAMES[ex.dataset] || ex.dataset],
+      ['Distribución', ex.scheme === 'iid' ? 'IID' : `Dirichlet non-IID · α ${ex.alpha}`],
+      ['Agregación', metodo + extraMetodo], ['Selección del agregador', politica],
+      ['Rondas / peers', `${ex.rounds} / ${ex.n_clients} (mín. ${ex.min_clients})`],
+      ['Entrenamiento local', `${ex.local_epochs} épocas · batch ${ex.batch_size} · lr ${ex.lr}`],
+    ] : [];
+    const colores = ['var(--violet)', 'var(--accent)', 'var(--coral)', '#2f7d8c'];
+    const clases = q.class_names || [];
+    const barra = (valores) => `<span class="partition-bar">${(valores || []).map((v, k) => `<i style="width:${100 * v}%;background:${colores[k % colores.length]}" title="${escapeHtml(clases[k] || '')}: ${pctNodo(v)}"></i>`).join('')}</span>`;
+    const desbalance = q.imbalance_ratio == null ? (q.classes_missing?.length ? `∞ (falta ${q.classes_missing.join(', ')})` : '—') : `${q.imbalance_ratio} : 1`;
+    const jsTxt = Number.isFinite(q.js_vs_global)
+      ? `${q.js_vs_global.toFixed(3)} ${q.js_vs_global < 0.02 ? '(≈ distribución global)' : q.js_vs_global < 0.1 ? '(sesgo moderado)' : '(sesgo alto)'}` : '—';
+    const calidad = q.n ? [
+      ['Muestras', `${q.n}${Number.isFinite(q.share) ? ` · ${pctNodo(q.share)} del total (${ex.n_total})` : ''}`],
+      ...clases.map((c, k) => [`Clase ${c}`, `${q.hist[k]} · ${pctNodo(q.pct[k])}${q.global_pct ? ` (global ${pctNodo(q.global_pct[k])})` : ''}`]),
+      ['Divergencia JS vs. global', jsTxt],
+      ['Desbalance (mayor : menor)', desbalance],
+      ['Entropía de etiquetas', `${q.label_entropy} (1 = clases parejas)`],
+      ['Filas duplicadas', q.duplicates == null ? '—' : `${q.duplicates} (${pctNodo(q.duplicates_pct)})`],
+    ] : [];
+    const tabla = (filas) => `<dl class="peer-node-list">${filas.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v ?? '—'))}</dd>`).join('')}</dl>`;
+    const rondas = (est.rounds || []).slice(-8).reverse();
+    const filasRondas = rondas.map((r) => `<tr><td>${r.round}</td><td>${r.role === 'agregador' ? '<strong>agregador</strong>' : escapeHtml(r.aggregator)}</td>`
+      + `<td>${pctNodo(r.acc_before)} → ${pctNodo(r.acc_after)}</td><td>${Number.isFinite(r.train_loss) ? r.train_loss.toFixed(4) : '—'}</td></tr>`).join('');
+    view.innerHTML = `<div class="peer-node-grid">`
+      + `<div><h5>Configuración (la eligió el orquestador)</h5>${conf.length ? tabla(conf) : '<p class="empty-state">Esperando al orquestador…</p>'}</div>`
+      + `<div><h5>Mis datos: proporción y calidad</h5>${q.n ? `<div class="peer-node-bars"><span>Mis datos</span>${barra(q.pct)}`
+        + `${q.global_pct ? `<span>Global</span>${barra(q.global_pct)}` : ''}</div>${tabla(calidad)}` : '<p class="empty-state">Esperando la partición…</p>'}</div>`
+      + `</div>`
+      + (rondas.length ? `<h5>Mis últimas rondas</h5><table class="peer-node-rounds"><thead><tr><th>Ronda</th><th>Agregador</th>`
+        + `<th>Acc. local antes → después</th><th>Pérdida</th></tr></thead><tbody>${filasRondas}</tbody></table>` : '');
+  }
+
+  async function refreshPeerNode() {
+    if (!backendAvailable || runMode !== 'watch' || watchRole() === 'observe') return;
+    const myId = document.getElementById('watch-id').value.trim();
+    if (!myId) {
+      renderPeerNode(null);
+      return;
+    }
+    try {
+      const response = await fetch(`/api/peer_status?id=${encodeURIComponent(myId)}`, { cache: 'no-store' });
+      renderPeerNode((await response.json()).status);
+    } catch {
+      /* el servidor puede estar reiniciando */
+    }
+  }
+
   function renderFinal(data) {
     const view = document.getElementById('final-view');
     const run = data.run || {};
@@ -1753,13 +1822,16 @@
     }
     if (event.target.name === 'execution_mode') {
       const presets = event.target.value === 'physical'
-        ? { n_clients: 5, rounds: 30 }
+        ? { n_clients: 6, rounds: 20 }
         : { n_clients: 10, rounds: 50 };
       setField('n_clients', presets.n_clients);
       setField('rounds', presets.rounds);
     }
     persistAndRender();
   });
+
+  setInterval(refreshPeerNode, 2000);
+  document.getElementById('watch-id').addEventListener('change', refreshPeerNode);
 
   document.getElementById('reset-button').addEventListener('click', () => {
     loadFields(defaults);

@@ -227,3 +227,13 @@ def test_claves_locales_no_cuenta_el_comentario(tmp_path):
     (tmp_path / "authorized.txt").write_text("# ID=clave publica\nA=04AB\nB=04CD\n", encoding="utf-8")
     (tmp_path / "A.key").write_text("00", encoding="utf-8")
     assert cx.claves_locales(tmp_path) == {"private_ids": ["A"], "authorized": 2}
+
+
+def test_orquestador_acepta_alpha_libre_y_agregador_fijo():
+    from dashboard import conexiones as cx
+    args = cx.args_orquestador({"n_clients": 6, "scheme": "noniid", "alpha": 0.05, "policy": "fixed",
+                                "fixed_aggregator": "Erick"}, "pc_fija")
+    assert args[args.index("--alpha") + 1] == "0.05" and args[args.index("--fixed-aggregator") + 1] == "Erick"
+    assert "--fixed-aggregator" not in cx.args_orquestador({"policy": "rr", "fixed_aggregator": ""}, "pc_rr")
+    with pytest.raises(cx.ConexionError):
+        cx.args_orquestador({"policy": "fixed", "fixed_aggregator": "a;b"}, "pc_x")

@@ -50,6 +50,7 @@ ORQ_FIELDS = {
     "scheme", "alpha", "min_partition_size", "min_js", "round_timeout", "connect_timeout", "round_retries",
     "retry_interval", "round_delay", "dataset", "method", "policy", "mu", "server_momentum", "server_lr",
     "momentum_handoff", "handoff_timeout", "bandit_c", "bandit_gamma", "reward_beta", "hash_dim", "max_rows",
+    "fixed_aggregator",
 }
 
 _LOCK = threading.RLock()
@@ -88,7 +89,9 @@ def args_orquestador(config, run_name):
         raise ConexionError(str(e)) from e
     args = []
     for campo in sorted(config):
-        args += [_flag(campo), str(getattr(cfg, campo))]
+        valor = str(getattr(cfg, campo))
+        if valor != "":                                  # campos de texto vacios = valor por defecto
+            args += [_flag(campo), valor]
     return args + ["--run-name", run_name]
 
 
@@ -377,6 +380,18 @@ def ip_local():
         return "127.0.0.1"
     finally:
         s.close()
+
+
+def estado_peer(results_dir, peer_id):
+    """results/peer_status/<ID>.json que escribe el peer de ESTA PC (config recibida, calidad de sus datos,
+    metricas por ronda). {"status": None} si aun no existe."""
+    if not isinstance(peer_id, str) or not ID_PATTERN.fullmatch(peer_id):
+        return {"status": None, "error": "ID inválido"}
+    ruta = Path(results_dir) / "peer_status" / f"{peer_id}.json"
+    try:
+        return {"status": json.loads(ruta.read_text(encoding="utf-8"))}
+    except (OSError, ValueError):
+        return {"status": None}
 
 
 def claves_locales(keydir=None):

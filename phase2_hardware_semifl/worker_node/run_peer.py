@@ -43,6 +43,8 @@ def main(argv=None):
     ap.add_argument("--max-idle", type=float, default=None)
     ap.add_argument("--log-level", default="INFO")
     ap.add_argument("--log-dir", default="results/peer_logs")
+    ap.add_argument("--estado-dir", default="results/peer_status",
+                    help="donde se escribe <ID>.json con la config recibida y la calidad de los datos (dashboard)")
     ap.add_argument("--sim-bw", type=float, default=None, help="SOLO PRUEBAS: ancho de banda simulado (Mbps)")
     ap.add_argument("--sim-fallo-ronda", type=int, default=None,
                     help="SOLO PRUEBAS: si agrega en esta ronda (o despues), se cae una vez")
@@ -57,7 +59,8 @@ def main(argv=None):
         p = Peer(args.id, args.master, args.port, args.listen, args.advertise, args.keydir, csv=args.csv,
                  val_frac=args.val_frac, test_frac=args.test_frac, seed=args.seed, sim_bw_mbps=args.sim_bw,
                  sim_fallo_agregando=fallo_una_vez(args.sim_fallo_ronda) if args.sim_fallo_ronda else None,
-                 dataset_name=args.dataset, hash_dim=args.hash_dim, max_rows=args.max_rows, respaldo=respaldo)
+                 dataset_name=args.dataset, hash_dim=args.hash_dim, max_rows=args.max_rows, respaldo=respaldo,
+                 estado_dir=args.estado_dir)
     except (OSError, ValueError, data.DatasetError) as e:
         sys.exit(f"[CONFIG] {e}")
     try:

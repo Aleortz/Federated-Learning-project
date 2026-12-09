@@ -129,17 +129,22 @@ class Peer:
         self.orquestadores = [(ORQ, orq_host, orq_port)] + ([tuple(respaldo)] if respaldo else [])
         self.ids_orq = {o[0] for o in self.orquestadores}
         self.orq_id = None                                  # orquestador con el que hablo ahora
-        self.ds = dataset or datasets.cargar(dataset_name, csv, val_frac, test_frac, seed, hash_dim, max_rows)
-        self.ds_nombre = dataset_name
-        self.n_classes = getattr(self.ds, "n_classes", 2)
-        self.huella = self.ds.huella()
+        # dataset_name None/"auto": el peer NO elige el dataset; lo carga cuando el orquestador le
+        # manda experiment_config (dataset, semilla, splits). Asi no hay desajustes entre PCs.
+        self._csv = csv
+        self.ds, self.ds_nombre, self._ds_params = None, None, None
+        self.n_classes, self.huella, self.ens_part = 2, None, None
+        if dataset is not None:
+            self._usar_dataset(dataset, dataset_name, None)
+        elif dataset_name and dataset_name != "auto":
+            self._usar_dataset(datasets.cargar(dataset_name, csv, val_frac, test_frac, seed, hash_dim, max_rows),
+                               dataset_name, (dataset_name, seed, val_frac, test_frac, hash_dim, max_rows))
         self.reconnect_s = reconnect_s
         self.sim_bw, self.sim_fallo = sim_bw_mbps, sim_fallo_agregando
         self.q = queue.Queue()
         self.nodo = NodoMalla(peer_id, keydir=keydir, port=listen_port, advertise=advertise,
                               bind_host=bind_host, on_message=lambda p, m: self.q.put((p, m)),
                               on_disconnect=self._on_desc)
-        self.ens_part = EnsambladorParticion(labels=self.ds.y)
         self.entrenador = None
         self.W, self.b, self.version = None, None, -1       # ultimo modelo global conocido
         self.adelantados = {}                                # ronda -> [(origen, update)] llegados antes del plan
@@ -198,6 +203,34 @@ class Peer:
                         avisado = True
             self._fin.wait(self.reconnect_s)
 
+    def _usar_dataset(self, ds, nombre, params):
+        self.ds, self.ds_nombre, self._ds_params = ds, nombre, params
+        self.n_classes = getattr(ds, "n_classes", 2)
+        self.huella = ds.huella()
+        self.ens_part = EnsambladorParticion(labels=ds.y)
+        self.entrenador, self._idx_local, self.particion, self.calidad = None, None, None, None
+
+    def _on_config(self, msg):
+        """experiment_config del orquestador: cargar SU dataset y volver a registrarse."""
+        params = (msg["dataset"], int(msg["seed"]), float(msg["val_frac"]), float(msg["test_frac"]),
+                  int(msg["hash_dim"]), msg.get("max_rows"))
+        if params == self._ds_params and msg.get("mismatch"):
+            # mismo dataset y semilla que el orquestador pero otra huella: los DATOS o el CODIGO difieren
+            self.log.error("mi copia de '%s' no coincide con la del orquestador (misma config). Haz 'git pull' y "
+                           "revisa data/ (git checkout -- ../data/). Salgo.", params[0])
+            self.fase = "error: dataset local distinto al del orquestador (git pull)"
+            self._escribir_estado()
+            self._fin.set()
+            return "fin"
+        self.fase = f"cargando {params[0]}"
+        self._escribir_estado()
+        self.log.info("el orquestador usa %s (seed %s): lo cargo", params[0], params[1])
+        self._usar_dataset(datasets.cargar(params[0], self._csv if self.ds_nombre in (None, params[0]) else None,
+                                           params[2], params[3], params[1], params[4], params[5]),
+                           params[0], params)
+        self._registrar()
+        return None
+
     # ------------------------------------------------------------------ estado para el dashboard
     def _escribir_estado(self):
         if not self.estado_ruta:
@@ -225,6 +258,13 @@ class Peer:
 
     def _registrar(self):
         host, port = self.nodo.direccion()
+        if self.ds is None:                                  # aun sin dataset: pedir la config
+            self._al_orq({"type": "register", "needs_config": True, "listen_port": port, "host": host,
+                          "version": self.version})
+            self.log.info("conectado a %s: espero la configuracion del experimento", self.orq_id)
+            self.fase = "esperando configuracion"
+            self._escribir_estado()
+            return
         self._al_orq({"type": "register", "data_fingerprint": self.huella,
                              "n_features": self.ds.n_features, "n_classes": self.n_classes,
                              "has_partition": self.entrenador is not None,
@@ -260,6 +300,8 @@ class Peer:
                 self.nodo.desconectar(origen)
                 if self.orq_id == origen:
                     self.orq_id = None
+            elif es_orq and tipo == "experiment_config":
+                return self._on_config(msg)
             elif es_orq and tipo == "experiment_info":
                 self.info = {k: v for k, v in msg.items() if k != "type"}
                 self._recalcular_calidad()
@@ -294,6 +336,8 @@ class Peer:
 
     # ------------------------------------------------------------------ particion y modelo
     def _on_particion(self, msg):
+        if self.ens_part is None:                           # particion antes de tener dataset: ignorar
+            return
         p = self.ens_part.agregar(msg)
         if p is None:
             return

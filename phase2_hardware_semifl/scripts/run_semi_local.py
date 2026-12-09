@@ -38,7 +38,7 @@ from worker_node.peer import Peer, fallo_una_vez
 
 def simular_semi(cfg, csv=None, heterogeneo=False, degradar=None, fallo_agregador=None,
                  graficos=True, dataset=None, bw_rango=(0.1, 10.0), al_preparar=None, caida_orquestador=None,
-                 failover_s=2.0, estado_dir=None):
+                 failover_s=2.0, estado_dir=None, peers_auto=False):
     """
     Devuelve (resumen, directorio_de_resultados, anchos_de_banda).
     Con caida_orquestador=R devuelve el resumen y el directorio del RESPALDO; el del primario queda
@@ -85,7 +85,10 @@ def simular_semi(cfg, csv=None, heterogeneo=False, degradar=None, fallo_agregado
                 h = reporting.configurar_logging(os.path.join(orq.out, "logs", f"{p}.log"), cfg.log_level,
                                                  f"peer.{p}", consola=False)
                 handlers.append((f"peer.{p}", h))
-                peer = Peer(p, "127.0.0.1", port, puerto_libre(), "127.0.0.1", keydir, dataset=ds,
+                # peers_auto: el peer no trae dataset, lo carga con la config que le manda el orquestador
+                peer = Peer(p, "127.0.0.1", port, puerto_libre(), "127.0.0.1", keydir,
+                            dataset=None if peers_auto else ds, dataset_name="auto" if peers_auto else cfg.dataset,
+                            csv=csv,
                             reconnect_s=0.5, bind_host="127.0.0.1", sim_bw_mbps=ancho(p), sim_fallo_agregando=fallo,
                             respaldo=("MASTER2", "127.0.0.1", port_r) if port_r else None, estado_dir=estado_dir)
                 peers.append(peer)

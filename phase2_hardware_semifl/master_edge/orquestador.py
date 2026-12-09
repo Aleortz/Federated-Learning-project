@@ -197,14 +197,21 @@ class Orquestador:
             except queue.Empty:
                 pass
 
+    def config_peer(self, mismatch=False):
+        """Lo que el peer necesita para cargar EXACTAMENTE el mismo dataset (el peer no lo elige)."""
+        c = self.cfg
+        return {"type": "experiment_config", "dataset": c.dataset, "seed": c.seed, "val_frac": c.val_frac,
+                "test_frac": c.test_frac, "hash_dim": c.hash_dim, "max_rows": c.max_rows, "mismatch": mismatch}
+
     def _on_register(self, p, msg):
-        if self.huella and msg.get("data_fingerprint") != self.huella:
-            self.evento("register_rejected", p, "el dataset/preprocesamiento local NO coincide")
-            self._enviar(p, {"type": "fin", "reason": "data_fingerprint_mismatch"})
+        if msg.get("needs_config"):                   # peer sin dataset: se lo indicamos
+            self.evento("config_sent", p, f"dataset {self.cfg.dataset}, seed {self.cfg.seed}")
+            self._enviar(p, self.config_peer())
             return
-        if msg.get("n_features") != self.n_features or msg.get("n_classes", 2) != self.n_classes:
-            self.evento("register_rejected", p, f"n_features/n_classes {msg.get('n_features')}/{msg.get('n_classes', 2)} "
-                        f"!= {self.n_features}/{self.n_classes} (¿otro --dataset?)")
+        if (self.huella and msg.get("data_fingerprint") != self.huella) or                 msg.get("n_features") != self.n_features or msg.get("n_classes", 2) != self.n_classes:
+            self.evento("register_rejected", p, "el dataset/preprocesamiento local NO coincide: le envio la config "
+                        f"del orquestador ({self.cfg.dataset}, seed {self.cfg.seed})")
+            self._enviar(p, self.config_peer(mismatch=True))
             return
         host = msg.get("host") or self.nodo.ip_de(p)
         if host in ("127.0.0.1", "localhost") and self.nodo.ip_de(p) not in ("127.0.0.1", None):

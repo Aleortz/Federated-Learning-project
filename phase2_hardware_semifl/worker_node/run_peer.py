@@ -32,8 +32,8 @@ def main(argv=None):
     ap.add_argument("--listen", type=int, default=config.PORT, help="puerto en el que ESTE peer escucha")
     ap.add_argument("--advertise", default="", help="IP de LAN que se anuncia (vacio = la detectada)")
     ap.add_argument("--keydir", default=config.KEYDIR)
-    ap.add_argument("--dataset", default="adult", choices=datasets.NOMBRES,
-                    help="debe coincidir con el del orquestador")
+    ap.add_argument("--dataset", default="auto", choices=("auto", *datasets.NOMBRES),
+                    help="auto (defecto): lo elige el orquestador y se lo envia al peer")
     ap.add_argument("--csv", default=None, help="ruta del CSV (por defecto data/<archivo del dataset>)")
     ap.add_argument("--hash-dim", type=int, default=datasets.HASH_DIM, help="AG News: igual que el orquestador")
     ap.add_argument("--max-rows", type=int, default=datasets.MAX_ROWS_AGNEWS, help="AG News: igual que el orquestador")

@@ -103,9 +103,9 @@ def args_peer(peer):
         raise ConexionError("ID de peer inválido: 1 a 19 letras, números o _ (el de tu clave en keys/).")
     if not isinstance(master, str) or not HOST_PATTERN.fullmatch(master):
         raise ConexionError("IP del orquestador inválida.")
-    dataset = peer.get("dataset", "adult")
-    if dataset not in datasets.NOMBRES:
-        raise ConexionError(f"dataset debe ser uno de {datasets.NOMBRES}.")
+    dataset = peer.get("dataset") or "auto"         # auto: el orquestador le dice que dataset usar
+    if dataset != "auto" and dataset not in datasets.NOMBRES:
+        raise ConexionError(f"dataset debe ser auto o uno de {datasets.NOMBRES}.")
     args = ["--id", pid, "--master", master, "--dataset", dataset]
     listen = peer.get("listen")
     if listen is not None:

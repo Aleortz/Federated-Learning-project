@@ -2791,3 +2791,10 @@ code {
   margin-bottom: 10px; font-size: 0.78rem; }
 .peer-node-rounds { width: 100%; border-collapse: collapse; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 .peer-node-rounds th, .peer-node-rounds td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line, #eee); }
+
+/* Rol Peer en la demo fisica: el experimento lo configura solo el orquestador */
+body.peer-only #config-form,
+body.peer-only .preview-column { display: none !important; }
+body.peer-only .peer-config-note { display: block; }
+.peer-config-note { display: none; margin: .5rem 0; padding: .6rem .8rem; border-left: 3px solid #7a4fa0;
+  background: rgba(122, 79, 160, .08); font-size: .9rem; }

@@ -145,3 +145,13 @@ def test_semi_cada_peer_conoce_la_config_y_la_calidad_de_sus_datos(tmp_path, ds)
         assert e["phase"].startswith("terminado")
         total += q["share"]
     assert abs(total - 1.0) < 1e-3                    # las proporciones de los peers suman el 100 %
+
+
+@pytest.mark.integration
+def test_semi_el_peer_recibe_el_dataset_del_orquestador(tmp_path):
+    """Los peers arrancan sin dataset (auto): el orquestador les manda dataset y semilla."""
+    cfg = _cfg(tmp_path, policy="rr", rounds=1, run_name="semi_auto", max_rows=3000)
+    resumen, _, _ = simular_semi(cfg, graficos=False, peers_auto=True, estado_dir=str(tmp_path / "st"))
+    assert resumen["rounds_completed"] == 1 and not resumen["aborted"]
+    with open(tmp_path / "st" / "PEER_1.json", encoding="utf-8") as f:
+        assert json.load(f)["dataset"] == cfg.dataset

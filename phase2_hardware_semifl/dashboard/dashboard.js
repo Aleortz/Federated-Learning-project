@@ -611,8 +611,7 @@
       }
       if (!myId) throw new Error('Escribe tu ID (el de tu clave en keys/).');
       if (!ip) throw new Error('Escribe la IP del orquestador (la de Bryan).');
-      const peer = { id: myId, master: ip, dataset: config.dataset, seed: config.seed };
-      if (config.dataset === 'agnews') peer.hash_dim = config.hash_dim;
+      const peer = { id: myId, master: ip };     // el dataset y la semilla los manda el orquestador
       if (myIp) peer.advertise = myIp;
       if (backupIp) peer.respaldo = conPuerto(backupIp, 8082);
       await postJson('/api/process/start', { kind: 'peer', peer });
@@ -1307,6 +1306,7 @@
   // ------------------------------------------------------------------ modos, presets y comandos
   function setRunMode(mode) {
     runMode = mode;
+    document.body.classList.toggle('peer-only', mode === 'watch' && watchRole() === 'peer');
     document.querySelectorAll('[data-run-mode]').forEach((tab) => {
       const active = tab.dataset.runMode === mode;
       tab.classList.toggle('is-active', active);
@@ -1609,6 +1609,8 @@
 
   function updateRoleFields() {
     const role = watchRole();
+    // Solo el orquestador (y su respaldo) configuran el experimento: el peer no ve el formulario
+    document.body.classList.toggle('peer-only', runMode === 'watch' && role === 'peer');
     document.querySelectorAll('[data-role-show]').forEach((el) => {
       el.hidden = !el.dataset.roleShow.split(' ').includes(role);
     });

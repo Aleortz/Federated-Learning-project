@@ -678,8 +678,13 @@ def start_process(request):
     """
     Lanza un proceso real desde el panel:
       {"kind": "orquestador", "config": {...FLConfig...}, "run_name": "demo_revision",
-       "peer": {"id": "BRYAN", "listen": 8081, "advertise": "<IP>"}}   (peer opcional: el de la PC del orquestador)
-      {"kind": "peer", "peer": {"id": "Erick", "master": "<IP>", "dataset": "bank"}}
+       "peer": {"id": "BRYAN", "listen": 8081, "advertise": "<IP>", "respaldo": "<IP_R>:8082"}}
+                                    (peer opcional: el de la PC del orquestador)
+      {"kind": "orquestador", ..., "respaldo_de": "<IP_PRINCIPAL>:8080",
+       "peer": {"id": "Erick", "master": "<IP_PRINCIPAL>", "advertise": "<IP>", "listen": 8080}}
+                                    (orquestador de RESPALDO MASTER2 en el 8082 + su peer)
+      {"kind": "peer", "peer": {"id": "Erick", "master": "<IP>", "dataset": "bank", "advertise": "<IP>",
+                                "respaldo": "<IP_R>:8082"}}
       {"kind": "baseline" | "grilla" | "politicas", "options": {...}}
     """
     if not isinstance(request, dict) or request.get("kind") not in cx.MODULOS:
@@ -689,16 +694,26 @@ def start_process(request):
     if kind == "orquestador":
         run_name = request.get("run_name")
         args = cx.args_orquestador(request.get("config"), run_name)
+        respaldo_de = request.get("respaldo_de")
+        if respaldo_de:
+            args += cx.args_respaldo(respaldo_de)
         peer = request.get("peer")
         peer_args = None
         if peer:
-            ds = (request.get("config") or {}).get("dataset", "adult")
-            peer_args = cx.args_peer({**peer, "master": peer.get("advertise") or "127.0.0.1", "dataset": ds,
-                                      "listen": peer.get("listen", 8081)})
+            if not isinstance(peer, dict):
+                raise RequestError("peer debe ser un objeto.")
+            cfg_req = request.get("config") or {}
+            # el peer de la PC del orquestador habla con el orquestador local; el de la PC del
+            # respaldo, con el principal (el respaldo esta inactivo hasta que este caiga)
+            master = peer.get("master") if respaldo_de else (peer.get("advertise") or "127.0.0.1")
+            extra = {k: cfg_req[k] for k in ("seed", "hash_dim", "max_rows") if cfg_req.get(k) is not None}
+            peer_args = cx.args_peer({**peer, **extra, "master": master, "dataset": cfg_req.get("dataset", "adult"),
+                                      "listen": peer.get("listen", 8080 if respaldo_de else 8081)})
         with _RUN_LOCK:
             if _RUN["status"] in ("running", "watching"):
                 raise RuntimeError("Ya hay una ejecución en curso en el panel: detenla antes de lanzar el orquestador.")
-        lanzados.append(cx.lanzar("orquestador", "orquestador", args, RESULTS_DIR, {"run_name": run_name}))
+        lanzados.append(cx.lanzar("orquestador", "orquestador", args, RESULTS_DIR,
+                                  {"run_name": run_name, "backup": bool(respaldo_de)}))
         if peer_args:
             time.sleep(1.0)                                       # que el orquestador ya escuche
             lanzados.append(cx.lanzar(f"peer_{peer['id']}", "peer", peer_args, RESULTS_DIR, {"id": peer["id"]}))

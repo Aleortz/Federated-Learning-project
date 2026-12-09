@@ -206,3 +206,24 @@ def test_particion_asocia_cada_fila_a_su_peer(tmp_path):
     p = cx.particion(tmp_path, eventos)
     assert p["classes"] == ["no", "yes"] and [x["id"] for x in p["peers"]] == ["BRYAN", "Erick"]
     assert p["peers"][1]["hist"] == [5, 15]
+
+
+def test_demo_fisica_con_orquestador_de_respaldo():
+    from dashboard import conexiones as cx
+    assert cx.args_respaldo("172.23.1.1") == ["--id", "MASTER2", "--port", "8082", "--respaldo-de", "172.23.1.1:8080"]
+    assert cx.args_respaldo("172.23.1.1:9000")[-1] == "172.23.1.1:9000"
+    args = cx.args_peer({"id": "Erick", "master": "172.23.1.1", "advertise": "172.23.1.5",
+                         "respaldo": "172.23.1.9:8082"})
+    assert args[args.index("--respaldo") + 1] == "172.23.1.9:8082" and "--advertise" in args
+    for malo in ("172.23.1.9:abc", "172.23.1.9; rm -rf /", 8082):
+        with pytest.raises(cx.ConexionError):
+            cx.args_peer({"id": "Erick", "master": "172.23.1.1", "respaldo": malo})
+    with pytest.raises(cx.ConexionError):
+        cx.args_respaldo("$(whoami)")
+
+
+def test_claves_locales_no_cuenta_el_comentario(tmp_path):
+    from dashboard import conexiones as cx
+    (tmp_path / "authorized.txt").write_text("# ID=clave publica\nA=04AB\nB=04CD\n", encoding="utf-8")
+    (tmp_path / "A.key").write_text("00", encoding="utf-8")
+    assert cx.claves_locales(tmp_path) == {"private_ids": ["A"], "authorized": 2}

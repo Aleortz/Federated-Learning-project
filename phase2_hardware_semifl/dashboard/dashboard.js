@@ -588,6 +588,9 @@
     const name = document.getElementById('watch-run').value.trim();
     const ip = document.getElementById('watch-ip').value.trim();
     const myId = document.getElementById('watch-id').value.trim();
+    const myIp = document.getElementById('watch-myip').value.trim();
+    const backupIp = document.getElementById('watch-backup-ip').value.trim();
+    const conPuerto = (host, puerto) => (/:\d+$/.test(host) ? host : `${host}:${puerto}`);
     if (role === 'observe') {
       if (!name) throw new Error('Escribe el run-name de la ejecución a observar.');
       const result = await postJson('/api/watch', { run: name });
@@ -607,12 +610,22 @@
       if (!ip) throw new Error('Escribe la IP del orquestador (la de Bryan).');
       const peer = { id: myId, master: ip, dataset: config.dataset, seed: config.seed };
       if (config.dataset === 'agnews') peer.hash_dim = config.hash_dim;
+      if (myIp) peer.advertise = myIp;
+      if (backupIp) peer.respaldo = conPuerto(backupIp, 8082);
       await postJson('/api/process/start', { kind: 'peer', peer });
-      setRunMessage(`Peer ${myId} lanzado: se conecta a ${ip}:8080 y espera el plan de cada ronda. Mira su log abajo.`, 'success');
+      setRunMessage(`Peer ${myId} lanzado: se conecta a ${ip}:8080${backupIp ? ` (respaldo ${conPuerto(backupIp, 8082)})` : ''}`
+        + ' y espera el plan de cada ronda. Mira su log abajo.', 'success');
       return;
     }
-    if (runningProcess('orquestador')) {
+    const orq = runningProcess('orquestador');
+    if (orq) {
       await postJson('/api/process/stop', { name: 'orquestador' });
+      if (orq.meta?.backup || backupIp) {
+        // con respaldo: detener = CAIDA del orquestador; el peer de esta PC sigue y se pasa al respaldo
+        setRunMessage(role === 'backup' ? 'Respaldo detenido.'
+          : 'Orquestador detenido (caída): el respaldo toma el control en ~10 s. Tu peer sigue activo.', 'success');
+        return;
+      }
       for (const proc of lastProcesses.filter((p) => p.kind === 'peer' && p.running)) {
         await postJson('/api/process/stop', { name: proc.name });
       }
@@ -624,10 +637,24 @@
     const payload = {};
     for (const field of ORQ_FIELDS) payload[field] = config[field];
     const request = { kind: 'orquestador', config: payload, run_name: name };
+    if (role === 'backup') {
+      if (!ip) throw new Error('Escribe la IP del orquestador principal (la de Bryan).');
+      request.respaldo_de = conPuerto(ip, 8080);
+      if (document.getElementById('watch-own-peer').checked) {
+        if (!myId) throw new Error('Escribe tu ID de peer o desmarca «Lanzar también mi peer».');
+        if (!myIp) throw new Error('Escribe la IP de LAN de esta PC.');
+        request.peer = { id: myId, master: ip, advertise: myIp, listen: 8080, respaldo: `${myIp}:8082` };
+      }
+      await postJson('/api/process/start', request);
+      setRunMessage(`Respaldo MASTER2 en espera (puerto 8082): recibe el estado de ${conPuerto(ip, 8080)} tras cada ronda `
+        + 'y toma el control si el principal cae. Usa la MISMA configuración que el principal.', 'success');
+      return;
+    }
     if (document.getElementById('watch-own-peer').checked) {
       if (!myId) throw new Error('Escribe tu ID de peer o desmarca «Lanzar también mi peer».');
       if (!ip) throw new Error('Escribe la IP de LAN de esta PC: los demás peers se conectan a ella.');
       request.peer = { id: myId, listen: 8081, advertise: ip };
+      if (backupIp) request.peer.respaldo = conPuerto(backupIp, 8082);
     }
     await postJson('/api/process/start', request);
     setRunMessage(`Orquestador lanzado (${config.n_clients} peers, ${DATASET_NAMES[config.dataset]}, ${METHOD_NAMES[config.method]}, `
@@ -689,6 +716,8 @@
       startRunButton.disabled = !backendAvailable;
       if (role === 'orq') {
         startRunButton.textContent = runningProcess('orquestador') ? 'Detener orquestador' : 'Lanzar orquestador';
+      } else if (role === 'backup') {
+        startRunButton.textContent = runningProcess('orquestador') ? 'Detener respaldo' : 'Lanzar respaldo';
       } else if (role === 'peer') {
         startRunButton.textContent = myId && runningProcess(`peer_${myId}`) ? 'Desconectar mi peer' : 'Conectar mi peer';
       } else {
@@ -1317,11 +1346,16 @@
     if (config.method === 'fedavgm') extra.push(`--server-momentum ${config.server_momentum} --momentum-handoff ${config.momentum_handoff}`);
     const dsFlags = config.dataset === 'agnews' ? ` --dataset agnews --hash-dim ${config.hash_dim}` : ` --dataset ${config.dataset}`;
     document.getElementById('cmd-orq').textContent =
-      `python -m master_edge.run_orquestador --n-clients 5${dsFlags} --method ${config.method} --policy ${config.policy}`
+      `python -m master_edge.run_orquestador --n-clients ${config.n_clients}${dsFlags} --method ${config.method} --policy ${config.policy}`
       + ` --rounds ${config.rounds} --round-timeout ${Math.max(config.round_timeout, 30)} ${extra.join(' ')} --run-name ${runName}`.replace(/\s+/g, ' ');
+    const bk = document.getElementById('watch-backup-ip').value.trim();
+    const rflag = bk ? ` --respaldo ${/:\d+$/.test(bk) ? bk : `${bk}:8082`}` : '';
     document.getElementById('cmd-peer-host').textContent =
-      `python -m worker_node.run_peer --id BRYAN --master ${ip} --listen 8081 --advertise ${ip}${dsFlags}`;
-    document.getElementById('cmd-peer').textContent = `python -m worker_node.run_peer --id <TU_ID> --master ${ip}${dsFlags}`;
+      `python -m worker_node.run_peer --id BRYAN --master ${ip} --listen 8081 --advertise ${ip}${dsFlags}${rflag}`;
+    document.getElementById('cmd-peer').textContent =
+      `python -m worker_node.run_peer --id <TU_ID> --master ${ip} --advertise <TU_IP>${dsFlags}${rflag}`;
+    document.getElementById('cmd-backup').textContent =
+      `${document.getElementById('cmd-orq').textContent} --id MASTER2 --port 8082 --respaldo-de ${ip}:8080`;
   }
 
   async function refreshWatchList() {
@@ -1483,16 +1517,20 @@
       const ipInput = document.getElementById('watch-ip');
       envIp = env.ip && !env.ip.startsWith('127.') ? env.ip : '';
       if (!ipInput.value && envIp && watchRole() === 'orq') ipInput.value = envIp;
-      const ids = (env.keys.private_ids || []).filter((id) => id !== 'MASTER');
+      const myIpInput = document.getElementById('watch-myip');
+      if (!myIpInput.value && envIp) myIpInput.value = envIp;
+      const ids = (env.keys.private_ids || []).filter((id) => id !== 'MASTER' && id !== 'MASTER2');
       document.getElementById('key-options').innerHTML = ids.map((id) => `<option value="${escapeHtml(id)}"></option>`).join('');
       const idInput = document.getElementById('watch-id');
       if (!idInput.value && ids.length === 1) idInput.value = ids[0];
       const missing = Object.entries(env.datasets).filter(([, ok]) => !ok).map(([n]) => n);
       const hasMaster = (env.keys.private_ids || []).includes('MASTER');
+      const hasMaster2 = (env.keys.private_ids || []).includes('MASTER2');
       document.getElementById('env-status').innerHTML =
         `Claves en esta PC: <strong>${escapeHtml((env.keys.private_ids || []).join(', ') || 'ninguna')}</strong> · `
         + `${env.keys.authorized} públicas en authorized.txt${env.keys.authorized < 6 ? ' (la malla necesita las 6)' : ''}`
         + `${watchRole() === 'orq' && !hasMaster ? ' · <em>falta keys/MASTER.key para ser orquestador</em>' : ''}`
+        + `${watchRole() === 'backup' && !hasMaster2 ? ' · <em>falta keys/MASTER2.key para ser respaldo</em>' : ''}`
         + `${missing.length ? ` · faltan datos: ${escapeHtml(missing.join(', '))}` : ''}`;
       updateRunPanel();
     } catch (error) {
@@ -1505,9 +1543,14 @@
     document.querySelectorAll('[data-role-show]').forEach((el) => {
       el.hidden = !el.dataset.roleShow.split(' ').includes(role);
     });
-    document.getElementById('watch-ip-label').textContent = role === 'peer' ? 'IP del orquestador (Bryan)' : 'IP de esta PC (LAN)';
+    document.getElementById('watch-ip-label').textContent = role === 'peer' ? 'IP del orquestador (Bryan)'
+      : (role === 'backup' ? 'IP del orquestador principal' : 'IP de esta PC (LAN)');
+    document.getElementById('watch-own-peer-label').textContent =
+      role === 'backup' ? 'Lanzar también mi peer (puerto 8080)' : 'Lanzar también mi peer (puerto 8081)';
     const ipInput = document.getElementById('watch-ip');
-    if (role === 'peer' && envIp && ipInput.value === envIp) ipInput.value = '';
+    if ((role === 'peer' || role === 'backup') && envIp && ipInput.value === envIp) ipInput.value = '';
+    const myIpInput = document.getElementById('watch-myip');
+    if (!myIpInput.value && envIp) myIpInput.value = envIp;
     if (role === 'orq' && !ipInput.value && envIp) ipInput.value = envIp;
     updateRunPanel();
     renderRunStatus(liveRunStatus);
@@ -1745,7 +1788,7 @@
   document.getElementById('grid-select').addEventListener('change', renderGrid);
   datasetChecks('baseline-datasets', ['bank', 'diabetes', 'agnews']);
   datasetChecks('grid-datasets', ['bank']);
-  ['net-hetero', 'net-degrade-on', 'net-fail-on', 'watch-ip', 'watch-run', 'watch-id'].forEach((id) => {
+  ['net-hetero', 'net-degrade-on', 'net-fail-on', 'watch-ip', 'watch-run', 'watch-id', 'watch-backup-ip', 'watch-myip'].forEach((id) => {
     document.getElementById(id).addEventListener('input', updateRunPanel);
     document.getElementById(id).addEventListener('change', updateRunPanel);
   });

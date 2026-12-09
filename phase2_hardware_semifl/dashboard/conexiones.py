@@ -114,6 +114,14 @@ def args_peer(peer):
         if not HOST_PATTERN.fullmatch(advertise):
             raise ConexionError("IP anunciada inválida.")
         args += ["--advertise", advertise]
+    respaldo = peer.get("respaldo") or ""
+    if respaldo:
+        args += ["--respaldo", _host_puerto(respaldo, "IP:puerto del orquestador de respaldo")]
+        rid = peer.get("respaldo_id")
+        if rid:
+            if not isinstance(rid, str) or not ID_PATTERN.fullmatch(rid):
+                raise ConexionError("ID del respaldo inválido.")
+            args += ["--respaldo-id", rid]
     for campo in ("hash_dim", "max_rows", "seed"):
         v = peer.get(campo)
         if v is not None:
@@ -121,6 +129,28 @@ def args_peer(peer):
                 raise ConexionError(f"{campo} debe ser un entero >= 0.")
             args += [_flag(campo), str(v)]
     return args
+
+
+def _host_puerto(valor, nombre, puerto_defecto=None):
+    """'IP:PUERTO' (o 'IP' si hay puerto por defecto) validado."""
+    if not isinstance(valor, str):
+        raise ConexionError(f"{nombre} inválido.")
+    host, sep, puerto = valor.strip().rpartition(":")
+    if not sep:
+        host, puerto = valor.strip(), puerto_defecto
+    if not HOST_PATTERN.fullmatch(host or "") or not str(puerto or "").isdigit() or not 1 <= int(puerto) <= 65535:
+        raise ConexionError(f"{nombre} inválido (formato IP:PUERTO).")
+    return f"{host}:{int(puerto)}"
+
+
+RESPALDO_ID = "MASTER2"
+RESPALDO_PUERTO = 8082
+
+
+def args_respaldo(respaldo_de):
+    """Flags para que el orquestador arranque como RESPALDO (MASTER2, puerto 8082) del primario."""
+    return ["--id", RESPALDO_ID, "--port", str(RESPALDO_PUERTO),
+            "--respaldo-de", _host_puerto(respaldo_de, "IP del orquestador principal", 8080)]
 
 
 def _lista(valor, permitidos, nombre):
@@ -356,5 +386,6 @@ def claves_locales(keydir=None):
     privadas = sorted(p.stem for p in kd.glob("*.key")) if kd.is_dir() else []
     publicas = 0
     if (kd / "authorized.txt").is_file():
-        publicas = sum(1 for ln in (kd / "authorized.txt").read_text(encoding="utf-8").splitlines() if "=" in ln)
+        publicas = sum(1 for ln in (kd / "authorized.txt").read_text(encoding="utf-8").splitlines()
+                       if "=" in ln and not ln.lstrip().startswith("#"))      # sin la linea de comentario
     return {"private_ids": privadas, "authorized": publicas}

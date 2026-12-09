@@ -144,27 +144,36 @@
               <div class="role-options" role="radiogroup" aria-label="Rol de esta PC">
                 <label><input type="radio" name="watch-role" value="orq" checked /><span>Orquestador<small>PC de Bryan</small></span></label>
                 <label><input type="radio" name="watch-role" value="peer" /><span>Peer<small>las otras PCs</small></span></label>
+                <label><input type="radio" name="watch-role" value="backup" /><span>Respaldo<small>MASTER2, puerto 8082</small></span></label>
                 <label><input type="radio" name="watch-role" value="observe" /><span>Solo observar<small>results/</small></span></label>
               </div>
               <p id="env-status" class="env-status">Comprobando claves y datos…</p>
               <div class="field-grid field-grid-two compact-grid">
-                <label class="field field-compact" data-role-show="orq observe">
+                <label class="field field-compact" data-role-show="orq observe backup">
                   <span>Run-name</span>
                   <input id="watch-run" type="text" maxlength="80" list="watch-options" value="demo_revision" />
                   <datalist id="watch-options"></datalist>
                 </label>
-                <label class="field field-compact" data-role-show="orq peer">
+                <label class="field field-compact" data-role-show="orq peer backup">
                   <span id="watch-ip-label">IP de esta PC (LAN)</span>
                   <input id="watch-ip" type="text" maxlength="40" value="" placeholder="192.168.1.50" />
                 </label>
+                <label class="field field-compact" data-role-show="peer backup">
+                  <span>IP de esta PC (LAN)</span>
+                  <input id="watch-myip" type="text" maxlength="40" value="" placeholder="172.23.1.5" />
+                </label>
                 <label class="field field-compact" data-role-show="orq peer">
+                  <span>IP del respaldo (opcional)</span>
+                  <input id="watch-backup-ip" type="text" maxlength="40" value="" placeholder="vacío = sin respaldo" />
+                </label>
+                <label class="field field-compact" data-role-show="orq peer backup">
                   <span>Mi ID (el de mi clave)</span>
                   <input id="watch-id" type="text" maxlength="19" list="key-options" placeholder="Erick" />
                   <datalist id="key-options"></datalist>
                 </label>
-                <label class="drop-toggle field-compact" data-role-show="orq">
+                <label class="drop-toggle field-compact" data-role-show="orq backup">
                   <input id="watch-own-peer" type="checkbox" checked />
-                  <span>Lanzar también mi peer (puerto 8081)</span>
+                  <span id="watch-own-peer-label">Lanzar también mi peer (puerto 8081)</span>
                 </label>
               </div>
               <small id="watch-list-hint" class="field-hint" data-role-show="orq observe">El orquestador espera a los peers hasta «Timeout de conexión» (sección 06).</small>
@@ -177,6 +186,8 @@
                   <code id="cmd-peer-host"></code>
                   <span>Cada una de las otras PCs:</span>
                   <code id="cmd-peer"></code>
+                  <span>PC del respaldo (si hay):</span>
+                  <code id="cmd-backup"></code>
                 </div>
               </details>
             </div>
